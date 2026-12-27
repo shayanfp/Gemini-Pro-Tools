@@ -85,6 +85,27 @@
         clearCapture(detail.captureId ? String(detail.captureId) : null);
     });
 
+    // Synchronous LaTeX -> MathML bridge via page's KaTeX (for native Word Equation copy on tables)
+    document.addEventListener('GPL_RENDER_MATHML', (event) => {
+        const detail = (event && event.detail) || {};
+        const requestId = detail.requestId;
+        const latexList = Array.isArray(detail.latexList) ? detail.latexList : [];
+        const katexObj = window.katex;
+        const results = latexList.map((latex) => {
+            if (!katexObj || typeof katexObj.renderToString !== 'function' || !latex) return null;
+            try {
+                return katexObj.renderToString(String(latex), { output: 'mathml', throwOnError: false });
+            } catch (err) {
+                return null;
+            }
+        });
+        emit('GPL_RENDER_MATHML_RESULT', {
+            requestId: requestId,
+            hasKatex: !!(katexObj && typeof katexObj.renderToString === 'function'),
+            results: results
+        });
+    });
+
     // Helper to extract text from ClipboardItem[]
     async function extractTextFromClipboardItems(items) {
         if (!items) return '';

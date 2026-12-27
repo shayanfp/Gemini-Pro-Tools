@@ -493,9 +493,27 @@ immersive-panel immersive-editor { transition: direction 0.2s; }
 .gpl-theme-active-light .gpl-floating-icon-btn {
     color: rgba(0, 0, 0, 0.55);
 }
+.gpl-floating-icon-btn:hover {
+    background-color: rgba(255, 255, 255, 0.1) !important;
+    color: var(--gpl-text-color) !important;
+}
+.gpl-theme-active-light .gpl-floating-icon-btn:hover {
+    background-color: rgba(0, 0, 0, 0.065) !important;
+    color: #1f1f1f !important;
+}
 .gpl-floating-icon-btn.active {
     background-color: var(--gpl-primary-soft-bg) !important;
     color: var(--gpl-primary-color) !important;
+}
+.gpl-floating-icon-btn.active:hover {
+    background-color: rgba(138, 180, 248, 0.28) !important;
+    color: #d2e3fc !important;
+    box-shadow: inset 0 0 0 1px rgba(138, 180, 248, 0.36) !important;
+}
+.gpl-theme-active-light .gpl-floating-icon-btn.active:hover {
+    background-color: #d2e3fc !important;
+    color: #0842a0 !important;
+    box-shadow: inset 0 0 0 1px rgba(11, 87, 208, 0.26) !important;
 }
 .gpl-floating-icon-btn.active .gpl-icon {
     opacity: 1;
@@ -1649,8 +1667,13 @@ immersive-panel immersive-editor { transition: direction 0.2s; }
     color: var(--table-text-main) !important;
 }
 
-/* Safety guard: hide any leaked Gemini absolute cell divider spans */
-.gpl-custom-table [data-table-cell-divider] {
+/* Safety guard: hide any leaked Gemini absolute cell divider spans or citation chips */
+.gpl-custom-table [data-table-cell-divider],
+.gpl-custom-table source-footnote,
+.gpl-custom-table sources-carousel-inline,
+.gpl-custom-table source-inline-chip,
+.gpl-custom-table .source-inline-chip-container,
+.gpl-custom-table .citation-marker {
     display: none !important;
 }
 
@@ -1761,7 +1784,82 @@ immersive-panel immersive-editor { transition: direction 0.2s; }
     color: #8ab4f8 !important;
 }
 
+.gpl-table-control-btn.gpl-copied {
+    background: rgba(24, 128, 56, 0.1) !important;
+    border-color: rgba(24, 128, 56, 0.3) !important;
+    color: #137333 !important;
+}
+.gpl-theme-active-dark .gpl-table-control-btn.gpl-copied {
+    background: rgba(129, 201, 149, 0.16) !important;
+    border-color: rgba(129, 201, 149, 0.38) !important;
+    color: #81c995 !important;
+}
+
+/* Split Copy Table button + format menu */
+.gpl-table-copy-group {
+    position: relative !important;
+    display: inline-flex !important;
+    align-items: stretch !important;
+}
+.gpl-table-copy-group .gpl-table-copy-main {
+    border-start-end-radius: 0 !important;
+    border-end-end-radius: 0 !important;
+    border-inline-end: none !important;
+}
+.gpl-table-copy-group .gpl-table-copy-chevron {
+    border-start-start-radius: 0 !important;
+    border-end-start-radius: 0 !important;
+    padding: 6px 8px !important;
+    border-inline-start: 1px solid var(--btn-border) !important;
+}
+.gpl-table-copy-menu {
+    position: absolute !important;
+    top: calc(100% + 6px) !important;
+    inset-inline-start: 0 !important;
+    min-width: 215px !important;
+    padding: 6px !important;
+    border-radius: 14px !important;
+    background: var(--btn-bg) !important;
+    border: 1px solid var(--btn-border) !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14) !important;
+    z-index: 60 !important;
+    display: none !important;
+    flex-direction: column !important;
+    gap: 2px !important;
+    direction: rtl !important;
+}
+.gpl-lang-en .gpl-table-copy-menu {
+    direction: ltr !important;
+}
+.gpl-theme-active-dark .gpl-table-copy-menu {
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.45) !important;
+}
+.gpl-table-copy-menu.gpl-show {
+    display: flex !important;
+}
+.gpl-table-copy-menu-item {
+    width: 100% !important;
+    text-align: start !important;
+    background: transparent !important;
+    border: none !important;
+    border-radius: 9px !important;
+    padding: 8px 10px !important;
+    font-size: 12.5px !important;
+    font-weight: 500 !important;
+    font-family: inherit !important;
+    color: var(--table-text-main) !important;
+    cursor: pointer !important;
+    white-space: nowrap !important;
+    transition: background-color 0.14s ease, color 0.14s ease !important;
+}
+.gpl-table-copy-menu-item:hover {
+    background: var(--btn-hover-bg) !important;
+    color: var(--btn-hover-text) !important;
+}
+
 .gpl-original-table-hidden .table-content,
+.gpl-original-table-hidden > table,
+table.gpl-original-table-hidden,
 .gpl-original-lumi-table-hidden {
     display: none !important;
 }

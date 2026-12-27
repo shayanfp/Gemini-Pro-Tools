@@ -2558,6 +2558,475 @@
         });
     }
 
+    const TABLE_NOISE_SELECTOR = [
+        '[data-table-cell-divider]',
+        'source-footnote',
+        'sources-carousel-inline',
+        'source-inline-chip',
+        '.source-inline-chip-container',
+        '.citation-marker',
+        '[data-testid*="source"]',
+        '[data-testid*="citation"]',
+        '[data-test-id*="source"]',
+        '[data-test-id*="citation"]',
+        '.hide-from-message-actions',
+        '.gpl-table-controls'
+    ].join(', ');
+
+    function renderMathMlSyncViaBridge(latexList) {
+        if (!latexList || !latexList.length) return [];
+        const requestId = `mml_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        let results = null;
+        const onResult = (e) => {
+            if (e && e.detail && e.detail.requestId === requestId) {
+                results = Array.isArray(e.detail.results) ? e.detail.results : null;
+            }
+        };
+        document.addEventListener('GPL_RENDER_MATHML_RESULT', onResult);
+        try {
+            document.dispatchEvent(new CustomEvent('GPL_RENDER_MATHML', {
+                detail: { requestId, latexList }
+            }));
+        } finally {
+            document.removeEventListener('GPL_RENDER_MATHML_RESULT', onResult);
+        }
+        return results || latexList.map(() => null);
+    }
+
+    // Converts a KaTeX <math> element or rendered HTML string into clean W3C Presentation MathML
+    // (unwraps <semantics> and drops <annotation>) so Microsoft Word parses it natively as an Equation (OMML).
+    function toPurePresentationMathMl(mathElOrHtml) {
+        if (typeof mathElOrHtml === 'string') {
+            const match = mathElOrHtml.match(/<math\b[^>]*>([\s\S]*?)<\/math>/i);
+            if (!match) return '';
+            let inner = match[1]
+                .replace(/<annotation(?:-xml)?\b[^>]*>[\s\S]*?<\/annotation(?:-xml)?>/gi, '')
+                .replace(/<\/?semantics\b[^>]*>/gi, '')
+                .replace(/[\u200b\u200e\u200f]/g, '')
+                .trim();
+            if (!inner) return '';
+            return `<math xmlns="http://www.w3.org/1998/Math/MathML">${inner}</math>`;
+        }
+        let mathEl = null;
+        if (mathElOrHtml && mathElOrHtml.nodeType === Node.ELEMENT_NODE) {
+            mathEl = mathElOrHtml.tagName.toLowerCase() === 'math'
+                ? mathElOrHtml.cloneNode(true)
+                : (mathElOrHtml.querySelector('math') ? mathElOrHtml.querySelector('math').cloneNode(true) : null);
+        }
+        if (!mathEl) return '';
+
+        const clone = mathEl.cloneNode(true);
+        clone.querySelectorAll('annotation, annotation-xml').forEach(n => n.remove());
+        const semantics = clone.querySelector('semantics');
+        if (semantics && semantics.firstElementChild) {
+            semantics.replaceWith(semantics.firstElementChild);
+        }
+
+        // Remove zero-width spaces so Word equations never render phantom boxes
+        const walker = document.createTreeWalker(clone, NodeFilter.SHOW_TEXT);
+        let tNode;
+        while ((tNode = walker.nextNode())) {
+            if (tNode.nodeValue) {
+                tNode.nodeValue = tNode.nodeValue.replace(/[\u200b\u200e\u200f]/g, '');
+            }
+        }
+
+        const inner = clone.innerHTML.trim();
+        if (!inner) return '';
+        return `<math xmlns="http://www.w3.org/1998/Math/MathML">${inner}</math>`;
+    }
+
+    // Splits top-level LaTeX lists on ',', ';' and prose \text{...} segments (e.g. "(1,1) \text{ تا } (10,1)")
+    // into alternating { type: 'math' | 'text', value } tokens so Word renders Persian prose cleanly
+    // and wraps naturally between equations without overflowing the table column.
+    function tokenizeTopLevelLatex(latex) {
+        if (!latex) return [];
+        const tokens = [];
+        let depth = 0;
+        let current = '';
+
+        const flushMath = () => {
+            const trimmed = current.trim();
+            if (trimmed) tokens.push({ type: 'math', value: trimmed });
+            current = '';
+        };
+
+        const isProseText = (txt) => {
+            if (!txt) return false;
+            if (/[\s\u0600-\u06FF]/.test(txt)) return true;
+            return /^(and|or|to|if|then|where|with|for|vs|تا|و|یا|اگر|که|از|به|در)$/i.test(txt.trim());
+        };
+
+        for (let i = 0; i < latex.length; i++) {
+            const ch = latex[i];
+
+            // Handle top-level \text{...} / \textrm{...} / \mathrm{...} prose words
+            if (depth === 0 && ch === '\\') {
+                const rest = latex.slice(i);
+                const txtMatch = rest.match(/^\\(?:text|textrm|textsf|textbf|textit)\s*\{/);
+                if (txtMatch) {
+                    let j = i + txtMatch[0].length;
+                    let bDepth = 1;
+                    while (j < latex.length && bDepth > 0) {
+                        if (latex[j] === '\\' && j + 1 < latex.length) {
+                            j += 2;
+                            continue;
+                        }
+                        if (latex[j] === '{') bDepth++;
+                        else if (latex[j] === '}') bDepth--;
+                        if (bDepth > 0) j++;
+                    }
+                    if (bDepth === 0) {
+                        const textInner = latex.slice(i + txtMatch[0].length, j);
+                        if (isProseText(textInner)) {
+                            flushMath();
+                            tokens.push({ type: 'text', value: textInner });
+                            i = j;
+                            continue;
+                        }
+                    }
+                }
+            }
+
+            if (ch === '\\' && i + 1 < latex.length) {
+                const next = latex[i + 1];
+                if (next === '{') depth++;
+                else if (next === '}') depth = Math.max(0, depth - 1);
+                current += ch + next;
+                i++;
+                continue;
+            }
+            if (ch === '{' || ch === '(' || ch === '[') depth++;
+            else if (ch === '}' || ch === ')' || ch === ']') depth = Math.max(0, depth - 1);
+
+            if ((ch === ',' || ch === ';' || ch === '،' || ch === '؛') && depth === 0) {
+                flushMath();
+                tokens.push({ type: 'text', value: `${ch} ` });
+            } else {
+                current += ch;
+            }
+        }
+        flushMath();
+        return tokens.length ? tokens : [{ type: 'math', value: latex }];
+    }
+
+    // Universal clean table serializer supporting 3 modes (all include GFM Markdown in text/plain):
+    //  - 'word_classic' (default): HTML with intact Presentation MathML (no wrap split) + Markdown with $...$
+    //  - 'word_wrap': HTML with wrappable Presentation MathML (splits top-level ',', ';', prose \text{...}) + table-layout:fixed + Markdown with $...$
+    //  - 'plain': clean HTML without <math> + Markdown without $...$
+    function extractCleanTablePayload(sourceTable, isRtl = true, mode = 'word_classic') {
+        const useWordMath = mode === 'word_classic' || mode === 'word_wrap';
+        const useWrappedMath = mode === 'word_wrap';
+        const useLatexInMd = mode !== 'plain';
+        const escapeHtml = (str) => String(str || '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;');
+
+        const isNoiseEl = (el) => {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+            const tag = el.tagName.toLowerCase();
+            if (tag === 'button' || tag === 'svg' || tag === 'style' || tag === 'script') return true;
+            if (tag === 'source-footnote' || tag === 'sources-carousel-inline' || tag === 'source-inline-chip') return true;
+            if (el.matches && el.matches(TABLE_NOISE_SELECTOR)) return true;
+            return false;
+        };
+
+        const getMathLatex = (el) => {
+            const direct = el.getAttribute && el.getAttribute('data-math');
+            if (direct) return direct.trim();
+            const ann = el.querySelector && el.querySelector('annotation[encoding="application/x-tex"]');
+            if (ann && ann.textContent) return ann.textContent.trim();
+            return '';
+        };
+
+        const getMathDisplayText = (el) => {
+            const khtml = el.querySelector && el.querySelector('.katex-html');
+            if (khtml) {
+                return (khtml.textContent || '')
+                    .replace(/[\u200b\u200e\u200f]/g, '')
+                    .replace(/,\s*/g, ', ')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+            const latex = getMathLatex(el);
+            if (latex) return latex;
+            return (el.textContent || '').replace(/[\u200b\u200e\u200f]/g, '').replace(/\s+/g, ' ').trim();
+        };
+
+        // Batch-render MathML via MAIN-world KaTeX when in 'word' mode
+        const mathMlCache = new Map();
+        if (useWordMath) {
+            const missingLatex = [];
+            const queueLatex = (latex) => {
+                if (latex && !mathMlCache.has(latex)) {
+                    mathMlCache.set(latex, null);
+                    missingLatex.push(latex);
+                }
+            };
+            sourceTable.querySelectorAll('[data-math], .math-inline, .math-block, .katex').forEach(el => {
+                if (el.parentElement && el.parentElement.closest('[data-math], .math-inline, .math-block, .katex')) return;
+                const latex = getMathLatex(el);
+                if (useWrappedMath) {
+                    const tokens = latex ? tokenizeTopLevelLatex(latex) : [];
+                    const isSplit = tokens.length > 1 || (tokens.length === 1 && tokens[0].type === 'text');
+                    if (isSplit) {
+                        tokens.forEach(t => { if (t.type === 'math') queueLatex(t.value); });
+                        return;
+                    }
+                }
+                const existingMath = el.querySelector('.katex-mathml math');
+                if (!existingMath && latex) queueLatex(latex);
+            });
+            if (missingLatex.length) {
+                const rendered = renderMathMlSyncViaBridge(missingLatex);
+                missingLatex.forEach((latex, idx) => {
+                    if (rendered[idx]) {
+                        mathMlCache.set(latex, toPurePresentationMathMl(rendered[idx]));
+                    }
+                });
+            }
+        }
+
+        const getWordMathHtml = (el) => {
+            const latex = getMathLatex(el);
+            if (useWrappedMath && latex) {
+                const tokens = tokenizeTopLevelLatex(latex);
+                const isSplit = tokens.length > 1 || (tokens.length === 1 && tokens[0].type === 'text');
+                if (isSplit) {
+                    const htmlParts = tokens.map(t => {
+                        if (t.type === 'text') return escapeHtml(t.value);
+                        return mathMlCache.get(t.value) || '';
+                    });
+                    if (tokens.every((t, idx) => t.type === 'text' || htmlParts[idx])) {
+                        return htmlParts.join('');
+                    }
+                }
+            }
+            const existingMath = el.querySelector && el.querySelector('.katex-mathml math');
+            if (existingMath) {
+                const pure = toPurePresentationMathMl(existingMath);
+                if (pure) return pure;
+            }
+            if (latex && mathMlCache.get(latex)) {
+                return mathMlCache.get(latex);
+            }
+            return escapeHtml(getMathDisplayText(el));
+        };
+
+        const nodeToMarkdown = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return (node.nodeValue || '').replace(/[\u200b]/g, '');
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return '';
+            if (isNoiseEl(node)) return '';
+            const tag = node.tagName.toLowerCase();
+            if (node.classList.contains('katex-mathml')) return '';
+            if (node.hasAttribute('data-math') || node.classList.contains('math-inline') || node.classList.contains('math-block') || node.classList.contains('katex')) {
+                if (useLatexInMd) {
+                    const latex = getMathLatex(node);
+                    if (latex) {
+                        const isBlock = node.classList.contains('math-block') || node.classList.contains('katex-display');
+                        return isBlock ? `$$${latex}$$` : `$${latex}$`;
+                    }
+                }
+                return getMathDisplayText(node);
+            }
+            if (tag === 'br') return '<br>';
+            const inner = Array.from(node.childNodes).map(nodeToMarkdown).join('');
+            if (!inner) return '';
+            if (tag === 'strong' || tag === 'b') {
+                const trimmed = inner.trim();
+                return trimmed ? `**${trimmed}**` : '';
+            }
+            if (tag === 'em' || tag === 'i') {
+                const trimmed = inner.trim();
+                return trimmed ? `*${trimmed}*` : '';
+            }
+            if (tag === 'code') {
+                const trimmed = inner.trim();
+                return trimmed ? `\`${trimmed}\`` : '';
+            }
+            if (tag === 'a') {
+                const href = node.getAttribute('href') || '';
+                const text = inner.trim();
+                return (href && /^https?:\/\//i.test(href)) ? `[${text || href}](${href})` : text;
+            }
+            if (tag === 'p' || tag === 'div' || tag === 'li') {
+                const trimmed = inner.trim();
+                return trimmed ? `${trimmed}<br>` : '';
+            }
+            return inner;
+        };
+
+        const nodeToPlainText = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return (node.nodeValue || '').replace(/[\u200b]/g, '');
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return '';
+            if (isNoiseEl(node)) return '';
+            const tag = node.tagName.toLowerCase();
+            if (node.classList.contains('katex-mathml')) return '';
+            if (node.hasAttribute('data-math') || node.classList.contains('math-inline') || node.classList.contains('math-block') || node.classList.contains('katex')) {
+                return getMathDisplayText(node);
+            }
+            if (tag === 'br') return ' ';
+            const inner = Array.from(node.childNodes).map(nodeToPlainText).join('');
+            if (tag === 'p' || tag === 'div' || tag === 'li') {
+                const trimmed = inner.trim();
+                return trimmed ? `${trimmed} ` : '';
+            }
+            return inner;
+        };
+
+        const nodeToCleanHtml = (node) => {
+            if (node.nodeType === Node.TEXT_NODE) {
+                return escapeHtml((node.nodeValue || '').replace(/[\u200b]/g, ''));
+            }
+            if (node.nodeType !== Node.ELEMENT_NODE) return '';
+            if (isNoiseEl(node)) return '';
+            const tag = node.tagName.toLowerCase();
+            if (node.classList.contains('katex-mathml')) return '';
+            if (node.hasAttribute('data-math') || node.classList.contains('math-inline') || node.classList.contains('math-block') || node.classList.contains('katex')) {
+                return useWordMath ? getWordMathHtml(node) : escapeHtml(getMathDisplayText(node));
+            }
+            if (tag === 'br') return '<br>';
+            const inner = Array.from(node.childNodes).map(nodeToCleanHtml).join('');
+            if (tag === 'strong' || tag === 'b') return `<strong>${inner}</strong>`;
+            if (tag === 'em' || tag === 'i') return `<em>${inner}</em>`;
+            if (tag === 'code') return `<code>${inner}</code>`;
+            if (tag === 'a') {
+                const href = node.getAttribute('href') || '';
+                return (href && /^https?:\/\//i.test(href))
+                    ? `<a href="${escapeHtml(href)}">${inner}</a>`
+                    : inner;
+            }
+            if (tag === 'p' || tag === 'div' || tag === 'li') {
+                const trimmed = inner.trim();
+                return trimmed ? `${trimmed}<br>` : '';
+            }
+            return inner;
+        };
+
+        const cleanCellMd = (cell) => {
+            let md = nodeToMarkdown(cell)
+                .replace(/\r?\n+/g, ' ')
+                .replace(/(\s*<br>\s*)+/g, '<br>')
+                .replace(/^(<br>)+|(<br>)+$/g, '')
+                .replace(/[ \t]{2,}/g, ' ')
+                .trim();
+            md = md.replace(/\|/g, '\\|');
+            return md;
+        };
+
+        const cleanCellPlain = (cell) => nodeToPlainText(cell).replace(/[\t\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+
+        const cleanCellHtml = (cell) => {
+            return nodeToCleanHtml(cell)
+                .replace(/(\s*<br>\s*)+/g, '<br>')
+                .replace(/^(<br>)+|(<br>)+$/g, '')
+                .trim();
+        };
+
+        const readRows = (rowEls) => Array.from(rowEls).map(tr => {
+            const cells = Array.from(tr.children).filter(el => el.tagName === 'TH' || el.tagName === 'TD');
+            return cells.map(cell => ({
+                md: cleanCellMd(cell),
+                plain: cleanCellPlain(cell),
+                html: cleanCellHtml(cell),
+                isHeader: cell.tagName === 'TH',
+                colspan: parseInt(cell.getAttribute('colspan'), 10) || 1,
+                rowspan: parseInt(cell.getAttribute('rowspan'), 10) || 1
+            }));
+        }).filter(r => r.length > 0);
+
+        const theadRows = readRows(sourceTable.querySelectorAll('thead tr'));
+        let tbodyRows = readRows(sourceTable.querySelectorAll('tbody tr'));
+        if (!tbodyRows.length) {
+            tbodyRows = readRows(sourceTable.querySelectorAll('tr:not(thead tr)'));
+        }
+
+        let mdHeaderRows = theadRows;
+        let mdBodyRows = tbodyRows;
+        if (!mdHeaderRows.length && mdBodyRows.length) {
+            mdHeaderRows = [mdBodyRows[0]];
+            mdBodyRows = mdBodyRows.slice(1);
+        }
+
+        const expandMdRow = (row) => {
+            const out = [];
+            row.forEach(c => {
+                out.push(c.md);
+                for (let k = 1; k < c.colspan; k++) out.push('');
+            });
+            return out;
+        };
+
+        const mdAllHeader = mdHeaderRows.length ? expandMdRow(mdHeaderRows[0]) : [];
+        const mdBodyExpanded = mdBodyRows.map(expandMdRow);
+        const colCount = Math.max(mdAllHeader.length, ...mdBodyExpanded.map(r => r.length), 0);
+
+        const formatMdLine = (arr) => {
+            const padded = arr.slice();
+            while (padded.length < colCount) padded.push('');
+            return `| ${padded.join(' | ')} |`;
+        };
+
+        const mdLines = [];
+        if (colCount > 0) {
+            mdLines.push(formatMdLine(mdAllHeader));
+            mdLines.push(`| ${Array(colCount).fill('---').join(' | ')} |`);
+            mdBodyExpanded.forEach(r => mdLines.push(formatMdLine(r)));
+        }
+        const markdown = mdLines.join('\n');
+
+        const tsv = [...theadRows, ...tbodyRows].map(r => r.map(c => c.plain).join('\t')).join('\n');
+
+        const dir = isRtl ? 'rtl' : 'ltr';
+        const align = isRtl ? 'right' : 'left';
+        const renderHtmlRow = (row, tag) => {
+            const cells = row.map(c => {
+                const spanAttrs = (c.colspan > 1 ? ` colspan="${c.colspan}"` : '') + (c.rowspan > 1 ? ` rowspan="${c.rowspan}"` : '');
+                const bg = tag === 'th' ? 'background-color:#f6f8fa;font-weight:bold;' : '';
+                return `<${tag}${spanAttrs} style="border:1px solid #d0d7de;padding:6px 10px;text-align:${align};vertical-align:middle;word-wrap:break-word;overflow-wrap:break-word;${bg}">${c.html}</${tag}>`;
+            }).join('');
+            return `<tr>${cells}</tr>`;
+        };
+
+        const htmlHead = theadRows.length ? `<thead>${theadRows.map(r => renderHtmlRow(r, 'th')).join('')}</thead>` : '';
+        const htmlBody = tbodyRows.length ? `<tbody>${tbodyRows.map(r => renderHtmlRow(r, 'td')).join('')}</tbody>` : '';
+        const tableStyle = useWrappedMath
+            ? `width:100%;table-layout:fixed;border-collapse:collapse;direction:${dir};font-family:Arial,sans-serif;font-size:13px;`
+            : `border-collapse:collapse;direction:${dir};font-family:Arial,sans-serif;font-size:14px;`;
+        const tableHtml = `<table dir="${dir}" style="${tableStyle}">${htmlHead}${htmlBody}</table>`;
+        const fullHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><!--StartFragment-->${tableHtml}<!--EndFragment--></body></html>`;
+
+        return { html: fullHtml, markdown, tsv };
+    }
+
+    async function copyTableToClipboard(sourceTable, isRtl, mode = 'word_classic') {
+        const { html, markdown } = extractCleanTablePayload(sourceTable, isRtl, mode);
+        if (!markdown && !html) return false;
+        if (navigator.clipboard && typeof ClipboardItem !== 'undefined' && navigator.clipboard.write) {
+            try {
+                const item = new ClipboardItem({
+                    'text/html': new Blob([html], { type: 'text/html' }),
+                    'text/plain': new Blob([markdown], { type: 'text/plain' })
+                });
+                await navigator.clipboard.write([item]);
+                return true;
+            } catch (e) {
+                // Fall back to plain Markdown write
+            }
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(markdown);
+            return true;
+        }
+        return false;
+    }
+
     function populateCustomTable(originalTable, customTable) {
         const hasPersian = (text) => /[ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیآأإءئؤ]/.test(text || '');
 
@@ -2567,9 +3036,12 @@
 
         const formatCellHtml = (cell) => {
             let rawHtml;
-            if (cell.querySelector('[data-table-cell-divider]')) {
+            if (cell.querySelector(TABLE_NOISE_SELECTOR)) {
                 const clone = cell.cloneNode(true);
-                clone.querySelectorAll('[data-table-cell-divider]').forEach(n => n.remove());
+                clone.querySelectorAll(TABLE_NOISE_SELECTOR).forEach(n => n.remove());
+                clone.querySelectorAll('response-element').forEach(el => {
+                    if (!(el.textContent || '').trim() && !el.querySelector('img, svg, math, .katex')) el.remove();
+                });
                 rawHtml = clone.innerHTML;
             } else {
                 rawHtml = cell.innerHTML;
@@ -2585,6 +3057,15 @@
             return sanitizeHtml(fixed);
         };
 
+        const getCleanDirText = (cell) => {
+            if (cell.querySelector('.katex-mathml, ' + TABLE_NOISE_SELECTOR)) {
+                const clone = cell.cloneNode(true);
+                clone.querySelectorAll('.katex-mathml, ' + TABLE_NOISE_SELECTOR).forEach(n => n.remove());
+                return (clone.textContent || '').trim();
+            }
+            return (cell.textContent || '').trim();
+        };
+
         const tableFrag = document.createDocumentFragment();
         const copyHeaders = originalTable.querySelectorAll('thead tr');
         if (copyHeaders.length) {
@@ -2594,8 +3075,7 @@
                 tr.querySelectorAll('th').forEach(th => {
                     const newTh = document.createElement('th');
                     newTh.innerHTML = formatCellHtml(th);
-                    const rawText = (th.textContent || '').trim();
-                    newTh.classList.add(hasPersian(rawText) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
+                    newTh.classList.add(hasPersian(getCleanDirText(th)) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
                     newTr.appendChild(newTh);
                 });
                 newThead.appendChild(newTr);
@@ -2613,8 +3093,7 @@
             tr.querySelectorAll('td').forEach(td => {
                 const newTd = document.createElement('td');
                 newTd.innerHTML = formatCellHtml(td);
-                const rawText = (td.textContent || '').trim();
-                newTd.classList.add(hasPersian(rawText) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
+                newTd.classList.add(hasPersian(getCleanDirText(td)) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
                 newTr.appendChild(newTd);
             });
             newTbody.appendChild(newTr);
@@ -2653,6 +3132,77 @@
 
             let isOriginalVisible = false;
             let isRtl = true;
+
+            const copyGroup = document.createElement('div');
+            copyGroup.className = 'gpl-table-copy-group';
+
+            const copyTableBtn = document.createElement('button');
+            copyTableBtn.type = 'button';
+            copyTableBtn.className = 'gpl-table-control-btn gpl-table-copy-main';
+            copyTableBtn.title = GPL.t('copyTableOptWordClassic');
+            copyTableBtn.innerHTML = `<span>${GPL.icons.copy}</span> <span>${GPL.t('copyTableBtn')}</span>`;
+
+            const copyMenuBtn = document.createElement('button');
+            copyMenuBtn.type = 'button';
+            copyMenuBtn.className = 'gpl-table-control-btn gpl-table-copy-chevron';
+            copyMenuBtn.title = GPL.t('copyTableMenuTooltip');
+            copyMenuBtn.setAttribute('aria-label', GPL.t('copyTableMenuTooltip'));
+            copyMenuBtn.innerHTML = `<span style="font-size:10px;line-height:1;">▾</span>`;
+
+            const copyMenu = document.createElement('div');
+            copyMenu.className = 'gpl-table-copy-menu';
+            [
+                { mode: 'word_wrap', labelKey: 'copyTableOptWordWrap' },
+                { mode: 'plain', labelKey: 'copyTableOptPlain' }
+            ].forEach(({ mode, labelKey }) => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = 'gpl-table-copy-menu-item';
+                item.textContent = GPL.t(labelKey);
+                item.onclick = (ev) => {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    copyMenu.classList.remove('gpl-show');
+                    performCopy(mode);
+                };
+                copyMenu.appendChild(item);
+            });
+
+            let copyResetTimer = null;
+            const performCopy = async (mode) => {
+                try {
+                    const ok = await copyTableToClipboard(originalTable, isRtl, mode);
+                    if (!ok) throw new Error('clipboard unavailable');
+                    if (copyResetTimer) clearTimeout(copyResetTimer);
+                    copyTableBtn.classList.add('gpl-copied');
+                    copyTableBtn.innerHTML = `<span>${GPL.icons.check}</span> <span>${GPL.t('tableCopiedBtn')}</span>`;
+                    copyResetTimer = setTimeout(() => {
+                        copyTableBtn.classList.remove('gpl-copied');
+                        copyTableBtn.innerHTML = `<span>${GPL.icons.copy}</span> <span>${GPL.t('copyTableBtn')}</span>`;
+                    }, 1800);
+                } catch (err) {
+                    if (GPL.toast) GPL.toast(GPL.t('tableCopyFailedToast'), 'error');
+                }
+            };
+
+            copyTableBtn.onclick = (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                copyMenu.classList.remove('gpl-show');
+                performCopy('word_classic');
+            };
+
+            copyMenuBtn.onclick = (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const willShow = !copyMenu.classList.contains('gpl-show');
+                document.querySelectorAll('.gpl-table-copy-menu.gpl-show').forEach(m => m.classList.remove('gpl-show'));
+                if (willShow) copyMenu.classList.add('gpl-show');
+            };
+
+            copyGroup.appendChild(copyTableBtn);
+            copyGroup.appendChild(copyMenuBtn);
+            copyGroup.appendChild(copyMenu);
 
             const toggleOriginalBtn = document.createElement('button');
             toggleOriginalBtn.type = 'button';
@@ -2695,6 +3245,7 @@
                 flipDirBtn.classList.toggle('active', !isRtl);
             };
 
+            controls.appendChild(copyGroup);
             controls.appendChild(flipDirBtn);
             controls.appendChild(toggleOriginalBtn);
             container.appendChild(controls);
@@ -2739,13 +3290,29 @@
             }
         }
 
-        // Old Angular UI tables
+        // Old Angular UI tables wrapped in <table-block>
         rootScope.querySelectorAll('table-block').forEach(block => {
             const originalTable = block.querySelector('table');
             if (!originalTable) return;
             const insertionTarget = block.closest('.horizontal-scroll-wrapper') || block;
             scheduleOrEnhanceTable(block, originalTable, insertionTarget, block, 'gpl-original-table-hidden', isGenerating, forceUpdate, now, activeOnly);
         });
+
+        // Old Angular UI bare tables inside model-response (e.g., .horizontal-scroll-wrapper > table without <table-block>)
+        const bareAngularSelector = rootScope === document
+            ? 'model-response table:not(.gpl-custom-table)'
+            : 'table:not(.gpl-custom-table)';
+        const isAngularRoot = rootScope === document || (rootScope.matches && rootScope.matches('model-response'));
+        if (isAngularRoot) {
+            rootScope.querySelectorAll(bareAngularSelector).forEach(originalTable => {
+                if (originalTable.closest('.gpl-custom-table-wrapper')) return;
+                if (originalTable.closest('table-block')) return;
+                if (originalTable.closest('pre, code-block')) return;
+                const insertionTarget = originalTable.closest('.horizontal-scroll-wrapper') || originalTable;
+                if (!insertionTarget || !insertionTarget.parentNode) return;
+                scheduleOrEnhanceTable(insertionTarget, originalTable, insertionTarget, insertionTarget, 'gpl-original-table-hidden', isGenerating, forceUpdate, now, activeOnly);
+            });
+        }
 
         // New Luminous UI tables (skip our own .gpl-custom-table)
         const lumiSelector = rootScope === document
@@ -2819,7 +3386,13 @@
         }
     });
 
-    // Content script initialization
+        // Close any open table copy format menus when clicking outside
+        document.addEventListener('click', (e) => {
+            if (e.target && e.target.closest && e.target.closest('.gpl-table-copy-group')) return;
+            document.querySelectorAll('.gpl-table-copy-menu.gpl-show').forEach(m => m.classList.remove('gpl-show'));
+        });
+
+        // Content script initialization
     GPL.loadLanguageAndInit(() => {
         if (GPL.currentLang === 'en') {
             document.body.classList.add('gpl-lang-en');
