@@ -1,59 +1,163 @@
 (function() {
-    // Intercept clipboard writes by replacing navigator.clipboard write methods on the page context.
-    // This is required because content scripts run in isolated JS contexts and cannot directly read copy 
-    // operations originating from page actions.
-    const injectScript = document.createElement('script');
-    injectScript.textContent = `
-        (function() {
-            if (navigator.clipboard) {
-                if (navigator.clipboard.writeText) {
-                    const originalWriteText = navigator.clipboard.writeText;
-                    navigator.clipboard.writeText = function(text) {
-                        document.dispatchEvent(new CustomEvent('GPL_ClipboardWrite', { detail: text }));
-                        return originalWriteText.apply(this, arguments);
-                    };
-                }
-                if (navigator.clipboard.write) {
-                    const originalWrite = navigator.clipboard.write;
-                    navigator.clipboard.write = async function(data) {
-                        try {
-                            for (const item of data) {
-                                if (item.types.includes('text/plain')) {
-                                    const blob = await item.getType('text/plain');
-                                    const text = await blob.text();
-                                    document.dispatchEvent(new CustomEvent('GPL_ClipboardWrite', { detail: text }));
-                                    break;
-                                }
-                            }
-                        } catch(e) {}
-                        return originalWrite.apply(this, arguments);
-                    };
-                }
-            }
-            const originalExecCommand = document.execCommand;
-            document.execCommand = function(command, ui, value) {
-                if (command.toLowerCase() === 'copy') {
-                    let copiedText = '';
-                    const activeEl = document.activeElement;
-                    if (activeEl && (activeEl.tagName === 'TEXTAREA' || activeEl.tagName === 'INPUT')) {
-                        copiedText = activeEl.value.substring(activeEl.selectionStart, activeEl.selectionEnd) || activeEl.value;
-                    } else {
-                        copiedText = window.getSelection().toString();
-                    }
-                    if (copiedText) {
-                        document.dispatchEvent(new CustomEvent('GPL_ClipboardWrite', { detail: copiedText }));
-                    }
-                }
-                return originalExecCommand.apply(this, arguments);
+    // --- MAIN-world Clipboard Bridge Client (MV3 world: "MAIN", CSP/Trusted-Types safe) ---
+    let gplBridgeConfirmed = false;
+    let gplBridgeCheckPromise = null;
+
+    function checkClipboardBridge(timeoutMs = 180) {
+        if (gplBridgeConfirmed) return Promise.resolve(true);
+        if (gplBridgeCheckPromise) return gplBridgeCheckPromise;
+
+        gplBridgeCheckPromise = new Promise((resolve) => {
+            const requestId = `ping_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+            let done = false;
+            let timer = null;
+
+            const finish = (ok) => {
+                if (done) return;
+                done = true;
+                if (timer) clearTimeout(timer);
+                document.removeEventListener('GPL_BRIDGE_PONG', onPong);
+                if (ok) gplBridgeConfirmed = true;
+                gplBridgeCheckPromise = null;
+                resolve(ok);
             };
-        })();
-    `;
-    (document.head || document.documentElement).appendChild(injectScript);
-    injectScript.remove();
+
+            const onPong = (e) => {
+                if (e && e.detail && e.detail.requestId === requestId) {
+                    finish(true);
+                }
+            };
+
+            document.addEventListener('GPL_BRIDGE_PONG', onPong);
+            timer = setTimeout(() => finish(false), timeoutMs);
+            document.dispatchEvent(new CustomEvent('GPL_BRIDGE_PING', { detail: { requestId } }));
+        });
+        return gplBridgeCheckPromise;
+    }
+
+    function captureTextViaBridge(nativeCopyBtn, options = {}) {
+        const {
+            captureId = `gpl_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`,
+            timeoutMs = 12000,
+            slowThresholdMs = 2500,
+            isCancelledFn = () => false,
+            onSlow = null,
+            suppressClipboard = true
+        } = options;
+
+        return new Promise((resolve) => {
+            let settled = false;
+            let armed = false;
+            let armTimer = null;
+            let captureTimer = null;
+            let slowTimer = null;
+            let cancelPoll = null;
+
+            const cleanup = () => {
+                if (armTimer) clearTimeout(armTimer);
+                if (captureTimer) clearTimeout(captureTimer);
+                if (slowTimer) clearTimeout(slowTimer);
+                if (cancelPoll) clearInterval(cancelPoll);
+                document.removeEventListener('GPL_BRIDGE_ARMED', onArmed);
+                document.removeEventListener('GPL_BRIDGE_CAPTURED', onCaptured);
+                document.dispatchEvent(new CustomEvent('GPL_BRIDGE_DISARM', { detail: { captureId } }));
+            };
+
+            const finish = (text) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+                resolve(typeof text === 'string' && text.length > 0 ? text : null);
+            };
+
+            const onCaptured = (e) => {
+                const detail = e && e.detail;
+                if (detail && detail.captureId === captureId && typeof detail.text === 'string' && detail.text.length > 0) {
+                    finish(detail.text);
+                }
+            };
+
+            const onArmed = (e) => {
+                const detail = e && e.detail;
+                if (!detail || detail.captureId !== captureId || armed || settled) return;
+                armed = true;
+                if (armTimer) {
+                    clearTimeout(armTimer);
+                    armTimer = null;
+                }
+
+                // Now it is guaranteed safe to click the native copy button
+                try { nativeCopyBtn.focus(); } catch (err) {}
+                try {
+                    nativeCopyBtn.click();
+                } catch (err) {
+                    finish(null);
+                    return;
+                }
+
+                if (typeof onSlow === 'function') {
+                    slowTimer = setTimeout(() => {
+                        if (!settled) onSlow();
+                    }, slowThresholdMs);
+                }
+
+                captureTimer = setTimeout(() => finish(null), timeoutMs);
+            };
+
+            document.addEventListener('GPL_BRIDGE_ARMED', onArmed);
+            document.addEventListener('GPL_BRIDGE_CAPTURED', onCaptured);
+
+            cancelPoll = setInterval(() => {
+                if (isCancelledFn()) finish(null);
+            }, 120);
+
+            armTimer = setTimeout(() => {
+                if (!armed) finish(null);
+            }, 500);
+
+            document.dispatchEvent(new CustomEvent('GPL_BRIDGE_ARM', {
+                detail: {
+                    captureId,
+                    suppressClipboard,
+                    ttlMs: Math.min(timeoutMs + 4000, 25000)
+                }
+            }));
+        });
+    }
+
+    function getCurrentGeminiChatId() {
+        const match = location.pathname.match(/\/app\/([a-zA-Z0-9_-]+)/);
+        return match ? match[1] : null;
+    }
+
+    function findRealChatScrollContainer() {
+        const candidates = Array.from(document.querySelectorAll('infinite-scroller.chat-history, [data-chat-scrollport], .chat-history-scroll-container, infinite-scroller'));
+        let best = null;
+        let maxOverflow = 0;
+        for (const el of candidates) {
+            const overflow = el.scrollHeight - el.clientHeight;
+            if (overflow > maxOverflow) {
+                maxOverflow = overflow;
+                best = el;
+            }
+        }
+        return best || document.querySelector('[data-chat-scrollport], .chat-history-scroll-container, infinite-scroller.chat-history') || document.documentElement;
+    }
+
+    // Safe/slow mode toggle is kept in source code as a fallback for future Gemini changes.
+    // Set to true if you ever want to expose the manual Safe Mode switch in the export popover again.
+    const GPL_SHOW_SAFE_MODE_TOGGLE = false;
 
     // Isolated Content Script State
     let isRtlModeActiveForTab = false;
     let isPromptRtlActive = true; 
+    let isCustomTablesEnabled = true;
+    let isExportBarCollapsed = false;
+    let exportOptions = {
+        scope: 'all', // 'all' | 'last_n' | 'ai_only' | 'user_only'
+        lastN: 5,
+        safeMode: false
+    };
     let isNotificationActive = false;
     let isAlarmActive = false;
     let alarmAudioContext = null;
@@ -110,6 +214,22 @@
         });
     }
 
+    const MESSAGE_SELECTOR = 'user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"], [data-testid="user-query"], [data-testid="model-response"]';
+
+    function isUserQueryElement(el) {
+        if (!el) return false;
+        return el.tagName.toLowerCase() === 'user-query' ||
+            el.getAttribute('data-test-id') === 'user-query' ||
+            el.getAttribute('data-testid') === 'user-query';
+    }
+
+    function isModelResponseElement(el) {
+        if (!el) return false;
+        return el.tagName.toLowerCase() === 'model-response' ||
+            el.getAttribute('data-test-id') === 'model-response' ||
+            el.getAttribute('data-testid') === 'model-response';
+    }
+
     function getCleanPromptFromDOM(userQuery) {
         if (!userQuery) return "";
         const lines = userQuery.querySelectorAll('.query-text-line');
@@ -121,14 +241,21 @@
                 return txt;
             }).join('\n');
         }
-        const queryText = userQuery.querySelector('.query-text');
+        const queryText = userQuery.querySelector('.query-text') || userQuery.querySelector('[data-testid="user-prompt-content"]');
         if (queryText) {
             const clone = queryText.cloneNode(true);
             const hidden = clone.querySelectorAll('.cdk-visually-hidden');
             hidden.forEach(el => el.remove());
             const ourBtns = clone.querySelectorAll('.gemini-pro-tools-buttons');
             ourBtns.forEach(el => el.remove());
-            return clone.innerText.trim();
+            const inner = (clone.innerText || '').trim();
+            if (inner) return inner;
+            const blockSelector = 'p, li, pre, tr, h1, h2, h3, h4, h5, h6';
+            const blocks = Array.from(clone.querySelectorAll(blockSelector)).filter(b => !b.parentElement?.closest(blockSelector));
+            if (blocks.length > 0) {
+                return blocks.map(b => (b.textContent || '').trim()).filter(Boolean).join('\n\n');
+            }
+            return (clone.textContent || '').trim();
         }
         return "";
     }
@@ -162,6 +289,9 @@
     function findUserQueryCopyButton(userQuery) {
         if (!userQuery) return null;
         const btn = userQuery.querySelector(
+            'button[data-testid="user-turn-copy-button"], ' +
+            '[data-testid="user-turn-actions"] button[aria-label*="Copy"], ' +
+            '[data-testid="user-turn-actions"] button[aria-label*="کپی"], ' +
             'button[data-test-id="prompt-copy-button"], ' +
             '[data-test-id="prompt-copy-button"] button, ' +
             'gem-icon-button[data-test-id="prompt-copy-button"] button, ' +
@@ -188,10 +318,10 @@
         if (!modelResponse) return null;
 
         // 1. Primary & safest: Look inside the footer / message-actions container
-        const actionsContainer = modelResponse.querySelector('message-actions, .response-container-footer, .actions-container-v2');
+        const actionsContainer = modelResponse.querySelector('message-actions, .response-container-footer, .actions-container-v2, [data-testid="chat-response-action-bar"]');
         if (actionsContainer) {
-            // Priority 1: <copy-button> Angular custom element
-            const copyBtnInsideTag = actionsContainer.querySelector('copy-button button');
+            // Priority 1: <copy-button> Angular custom element or new UI response copy button
+            const copyBtnInsideTag = actionsContainer.querySelector('copy-button button, button[data-testid="response-copy-button"]');
             if (copyBtnInsideTag && !isCodeCopyButton(copyBtnInsideTag)) {
                 return copyBtnInsideTag;
             }
@@ -231,7 +361,7 @@
 
         // 3. Last fallback: any button in modelResponse with exact "Copy" or "کپی" label, strictly excluding code blocks
         const candidates = modelResponse.querySelectorAll(
-            'button[aria-label="Copy"], button[aria-label="کپی"], [data-test-id="copy-button"] button, button[data-test-id="copy-button"]'
+            'button[data-testid="response-copy-button"], button[aria-label="Copy"], button[aria-label="کپی"], button[aria-label="Copy response"], button[aria-label="کپی پاسخ"], [data-test-id="copy-button"] button, button[data-test-id="copy-button"]'
         );
         for (const btn of candidates) {
             if (!isCodeCopyButton(btn)) return btn;
@@ -247,15 +377,43 @@
             const style = document.createElement('style');
             style.id = 'gpl-export-btn-styles';
             style.textContent = `
-                .gpl-export-wrapper { position: fixed; bottom: 24px; right: 24px; display: flex; align-items: center; gap: 12px; margin-top: 24px; direction: rtl; z-index: 9998 }
-                .gpl-toggle-switch { position: relative; display: inline-block; width: 44px; height: 24px; flex-shrink: 0; }
+                .gpl-toggle-switch {
+                    position: relative;
+                    display: inline-block;
+                    width: 38px;
+                    height: 22px;
+                    flex-shrink: 0;
+                    margin: 0;
+                }
                 .gpl-toggle-switch input { opacity: 0; width: 0; height: 0; }
-                .gpl-toggle-slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0; transition: .3s; border-radius: 24px; border: 1px solid var(--gem-sys-color--outline, #777); }
-                .gpl-toggle-slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px; background-color: #cfcfcf; transition: .3s; border-radius: 50%; }
-                .gpl-toggle-switch input:checked + .gpl-toggle-slider { background-color: #1a73e8; border-color: #2767ba; }
-                .gpl-toggle-switch input:checked + .gpl-toggle-slider:before { transform: translateX(20px); background-color: #fff; }
-                .gpl-floating-btn { border-radius: 12px; transition: all 0.2s ease; box-shadow: 0 4px 12px rgba(0,0,0,0.15); border: 1px solid var(--gem-sys-color--outline, transparent); }
-                .gpl-floating-btn:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(0,0,0,0.2); }
+                .gpl-toggle-slider {
+                    position: absolute;
+                    cursor: pointer;
+                    inset: 0;
+                    transition: background-color 0.22s ease;
+                    border-radius: 9999px;
+                    background-color: var(--gpl-toggle-off-bg, rgba(0,0,0,0.18));
+                    border: none;
+                }
+                .gpl-toggle-slider:before {
+                    position: absolute;
+                    content: "";
+                    height: 16px;
+                    width: 16px;
+                    left: 3px;
+                    top: 3px;
+                    background-color: var(--gpl-toggle-knob, #ffffff);
+                    transition: transform 0.22s cubic-bezier(0.2, 0, 0, 1);
+                    border-radius: 50%;
+                    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+                }
+                .gpl-toggle-switch input:checked + .gpl-toggle-slider {
+                    background-color: var(--gpl-primary-color, #0b57d0);
+                }
+                .gpl-toggle-switch input:checked + .gpl-toggle-slider:before {
+                    transform: translateX(16px);
+                    background-color: #ffffff;
+                }
             `;
             document.head.appendChild(style);
         }
@@ -265,40 +423,330 @@
 
         const wrapper = document.createElement('div');
         wrapper.id = 'gpl-export-wrapper';
-        wrapper.className = 'gpl-export-wrapper';
+        wrapper.className = 'gpl-export-wrapper' + (isExportBarCollapsed ? ' gpl-collapsed' : '');
 
-        const checkboxContainer = document.createElement('label');
-        checkboxContainer.className = 'gpl-toggle-switch';
-        checkboxContainer.title = GPL.t('forceHumanModeTitle');
-        
-        const checkbox = document.createElement('input');
-        checkbox.type = 'checkbox';
-        checkbox.id = 'gpl-force-human-mode';
-        
-        const slider = document.createElement('span');
-        slider.className = 'gpl-toggle-slider';
-        
-        checkboxContainer.appendChild(checkbox);
-        checkboxContainer.appendChild(slider);
+        const popover = document.createElement('div');
+        popover.id = 'gpl-export-popover';
+        popover.className = 'gpl-export-popover' + (GPL.currentLang === 'en' ? ' gpl-lang-en' : '');
+        popover.innerHTML = `
+            <div class="gpl-popover-title">
+                <span data-gpl-pop-title>${GPL.t('exportOptionsTitle')}</span>
+            </div>
+            <div class="gpl-scope-grid">
+                <button type="button" class="gpl-scope-chip" data-scope="all">${GPL.t('exportScopeAll')}</button>
+                <button type="button" class="gpl-scope-chip" data-scope="last_n">${GPL.t('exportScopeLastN')}</button>
+                <button type="button" class="gpl-scope-chip" data-scope="ai_only">${GPL.t('exportScopeAiOnly')}</button>
+                <button type="button" class="gpl-scope-chip" data-scope="user_only">${GPL.t('exportScopeUserOnly')}</button>
+            </div>
+            <div class="gpl-popover-last-n" id="gpl-popover-last-n-row" style="display: none;">
+                <label for="gpl-export-last-n-input">${GPL.t('exportLastNLabel')}</label>
+                <input type="number" id="gpl-export-last-n-input" min="1" max="500" value="${exportOptions.lastN}">
+            </div>
+            <div class="gpl-popover-preview-count" id="gpl-popover-preview-count" style="display: none;"></div>
+            ${GPL_SHOW_SAFE_MODE_TOGGLE ? `
+            <label class="gpl-popover-toggle-row">
+                <span>${GPL.t('exportSafeModeLabel')}</span>
+                <span class="gpl-toggle-switch">
+                    <input type="checkbox" id="gpl-force-human-mode" ${exportOptions.safeMode ? 'checked' : ''}>
+                    <span class="gpl-toggle-slider"></span>
+                </span>
+            </label>` : ''}
+            <div class="gpl-popover-bridge-badge" id="gpl-bridge-status-badge">
+                <span class="gpl-popover-bridge-dot"></span>
+                <span id="gpl-bridge-status-text">${GPL.t('exportModeFallback')}</span>
+            </div>
+            <button type="button" class="gpl-btn gpl-btn-primary" id="gpl-popover-start-export-btn" style="width: 100%; padding: 9px 14px; font-size: 13px;">${GPL.t('startExportBtn')}</button>
+        `;
+        document.body.appendChild(popover);
+
+        const getAllMessageElements = () => {
+            const raw = Array.from(document.querySelectorAll(MESSAGE_SELECTOR));
+            return raw.filter(el => !raw.some(other => other !== el && other.contains(el)));
+        };
+
+        const filterMessagesByOptions = (elements, opts) => {
+            if (!opts || opts.scope === 'all') return elements;
+            if (opts.scope === 'ai_only') return elements.filter(isModelResponseElement);
+            if (opts.scope === 'user_only') return elements.filter(isUserQueryElement);
+            if (opts.scope === 'last_n') {
+                const count = Math.max(1, parseInt(opts.lastN, 10) || 1);
+                return elements.length > count ? elements.slice(-count) : elements;
+            }
+            return elements;
+        };
+
+        const clearPreviewHighlights = () => {
+            document.querySelectorAll('.gpl-export-preview-selected').forEach(el => {
+                el.classList.remove('gpl-export-preview-selected');
+            });
+        };
+
+        const updatePreviewHighlights = () => {
+            clearPreviewHighlights();
+            const isOpen = popover.classList.contains('gpl-show');
+            const previewCountEl = document.getElementById('gpl-popover-preview-count');
+
+            if (exportOptions.scope === 'all') {
+                if (previewCountEl) previewCountEl.style.display = 'none';
+                return;
+            }
+
+            const allEls = getAllMessageElements();
+            const selectedEls = filterMessagesByOptions(allEls, exportOptions);
+
+            if (previewCountEl) {
+                previewCountEl.style.display = 'block';
+                previewCountEl.textContent = GPL.t('exportSelectedCount', { selected: selectedEls.length, total: allEls.length });
+            }
+
+            if (isOpen) {
+                selectedEls.forEach(el => el.classList.add('gpl-export-preview-selected'));
+            }
+        };
+
+        const syncFilterIndicators = () => {
+            const hasFilter = exportOptions.scope !== 'all';
+            const optBtn = document.getElementById('gpl-export-options-btn');
+            if (optBtn) optBtn.classList.toggle('gpl-has-filter', hasFilter);
+
+            const badge = document.getElementById('gpl-export-scope-badge');
+            if (badge) {
+                if (!hasFilter) {
+                    badge.style.display = 'none';
+                    badge.textContent = '';
+                } else {
+                    badge.style.display = 'inline-flex';
+                    if (exportOptions.scope === 'last_n') {
+                        badge.textContent = String(exportOptions.lastN);
+                    } else if (exportOptions.scope === 'ai_only') {
+                        badge.textContent = GPL.t('exportScopeBadgeAi');
+                    } else if (exportOptions.scope === 'user_only') {
+                        badge.textContent = GPL.t('exportScopeBadgeUser');
+                    }
+                }
+            }
+        };
+
+        const syncPopoverUI = () => {
+            popover.querySelectorAll('.gpl-scope-chip').forEach(chip => {
+                chip.classList.toggle('active', chip.dataset.scope === exportOptions.scope);
+            });
+            const lastNRow = document.getElementById('gpl-popover-last-n-row');
+            if (lastNRow) lastNRow.style.display = exportOptions.scope === 'last_n' ? 'flex' : 'none';
+            const lastNInput = document.getElementById('gpl-export-last-n-input');
+            if (lastNInput && document.activeElement !== lastNInput) lastNInput.value = exportOptions.lastN;
+            const safeChk = document.getElementById('gpl-force-human-mode');
+            if (safeChk) safeChk.checked = !!exportOptions.safeMode;
+            syncFilterIndicators();
+            updatePreviewHighlights();
+        };
+
+        // Scope always resets to 'all' on page refresh; persist only lastN & safeMode preference
+        const persistExportOptions = () => {
+            chrome.storage.local.set({
+                gpl_export_options: {
+                    lastN: exportOptions.lastN,
+                    safeMode: exportOptions.safeMode
+                }
+            });
+        };
+
+        const updateBridgeBadge = async () => {
+            const ok = await checkClipboardBridge();
+            const badge = document.getElementById('gpl-bridge-status-badge');
+            const text = document.getElementById('gpl-bridge-status-text');
+            if (badge && text) {
+                badge.classList.toggle('gpl-bridge-on', ok);
+                text.textContent = ok ? GPL.t('exportModeBridge') : GPL.t('exportModeFallback');
+            }
+        };
+
+        const closePopover = () => {
+            popover.classList.remove('gpl-show');
+            optionsBtn.classList.remove('active');
+            clearPreviewHighlights();
+        };
+
+        popover.querySelectorAll('.gpl-scope-chip').forEach(chip => {
+            chip.onclick = () => {
+                exportOptions.scope = chip.dataset.scope;
+                syncPopoverUI();
+                persistExportOptions();
+            };
+        });
+
+        const lastNInput = popover.querySelector('#gpl-export-last-n-input');
+        if (lastNInput) {
+            lastNInput.addEventListener('input', () => {
+                const rawVal = parseInt(lastNInput.value, 10);
+                if (!isNaN(rawVal) && rawVal >= 1) {
+                    exportOptions.lastN = Math.min(500, rawVal);
+                    syncFilterIndicators();
+                    updatePreviewHighlights();
+                }
+            });
+            lastNInput.addEventListener('change', () => {
+                const val = Math.min(500, Math.max(1, parseInt(lastNInput.value, 10) || 5));
+                exportOptions.lastN = val;
+                lastNInput.value = val;
+                syncFilterIndicators();
+                updatePreviewHighlights();
+                persistExportOptions();
+            });
+        }
+
+        const safeChk = popover.querySelector('#gpl-force-human-mode');
+        if (safeChk) {
+            safeChk.addEventListener('change', () => {
+                exportOptions.safeMode = safeChk.checked;
+                persistExportOptions();
+            });
+        }
+
+        const popoverStartBtn = popover.querySelector('#gpl-popover-start-export-btn');
+        if (popoverStartBtn) {
+            popoverStartBtn.onclick = async () => {
+                closePopover();
+                await exportEntireChat(GPL_SHOW_SAFE_MODE_TOGGLE ? exportOptions.safeMode : false, exportOptions);
+            };
+        }
 
         const exportBtn = document.createElement('button');
+        exportBtn.type = 'button';
         exportBtn.id = 'gpl-export-chat-btn';
-        exportBtn.className = 'gpl-floating-btn';
+        exportBtn.className = 'gpl-floating-btn gpl-export-collapsible';
         exportBtn.style.cssText = 'position: relative; right: auto; bottom: auto; left: auto; top: auto; margin: 0; flex-shrink: 0;';
         exportBtn.innerHTML = `
             <span class="gpl-icon">${GPL.icons.markdown}</span>
             <span class="gpl-text">${GPL.t('markdownExportBtn')}</span>
+            <span class="gpl-scope-badge" id="gpl-export-scope-badge" style="display: none;"></span>
         `;
-        
         exportBtn.onclick = async () => {
-            const forceHumanMode = document.getElementById('gpl-force-human-mode').checked;
-            await exportEntireChat(forceHumanMode);
+            closePopover();
+            await exportEntireChat(GPL_SHOW_SAFE_MODE_TOGGLE ? exportOptions.safeMode : false, exportOptions);
         };
 
-        wrapper.appendChild(checkboxContainer);
+        const dividerOptions = document.createElement('span');
+        dividerOptions.className = 'gpl-export-divider gpl-export-collapsible';
+
+        const optionsBtn = document.createElement('button');
+        optionsBtn.type = 'button';
+        optionsBtn.id = 'gpl-export-options-btn';
+        optionsBtn.className = 'gpl-floating-btn gpl-floating-icon-btn gpl-export-collapsible';
+        optionsBtn.title = GPL.t('exportOptionsTooltip');
+        optionsBtn.innerHTML = `<span class="gpl-icon">${GPL.icons.sliders}</span>`;
+        optionsBtn.onclick = (e) => {
+            e.stopPropagation();
+            const willOpen = !popover.classList.contains('gpl-show');
+            if (willOpen) {
+                popover.classList.add('gpl-show');
+                optionsBtn.classList.add('active');
+                syncPopoverUI();
+                updateBridgeBadge();
+            } else {
+                closePopover();
+            }
+        };
+
+        const dividerTables = document.createElement('span');
+        dividerTables.className = 'gpl-export-divider gpl-export-collapsible';
+
+        const toggleTablesBtn = document.createElement('button');
+        toggleTablesBtn.type = 'button';
+        toggleTablesBtn.id = 'gpl-toggle-tables-btn';
+        toggleTablesBtn.className = 'gpl-floating-btn gpl-floating-icon-btn gpl-export-collapsible' + (isCustomTablesEnabled ? ' active' : '');
+        toggleTablesBtn.title = GPL.t(isCustomTablesEnabled ? 'toggleTablesOnTooltip' : 'toggleTablesOffTooltip');
+        toggleTablesBtn.innerHTML = `<span class="gpl-icon">${GPL.icons.table}</span>`;
+        toggleTablesBtn.onclick = () => {
+            setCustomTablesEnabled(!isCustomTablesEnabled, true);
+        };
+
+        const dividerCollapse = document.createElement('span');
+        dividerCollapse.className = 'gpl-export-divider gpl-export-collapsible';
+
+        const collapseBtn = document.createElement('button');
+        collapseBtn.type = 'button';
+        collapseBtn.id = 'gpl-collapse-bar-btn';
+        collapseBtn.className = 'gpl-floating-btn gpl-floating-icon-btn';
+        const syncCollapseIcon = () => {
+            wrapper.classList.toggle('gpl-collapsed', isExportBarCollapsed);
+            collapseBtn.innerHTML = `<span class="gpl-icon">${isExportBarCollapsed ? GPL.icons.markdown : GPL.icons.chevronRight}</span>`;
+            collapseBtn.title = GPL.t(isExportBarCollapsed ? 'expandBarTooltip' : 'collapseBarTooltip');
+        };
+        collapseBtn.onclick = () => {
+            isExportBarCollapsed = !isExportBarCollapsed;
+            if (isExportBarCollapsed) closePopover();
+            syncCollapseIcon();
+            chrome.storage.local.set({ gpl_export_bar_collapsed: isExportBarCollapsed });
+        };
+        syncCollapseIcon();
+        syncPopoverUI();
+        checkClipboardBridge();
+
+        document.addEventListener('click', (e) => {
+            if (popover.classList.contains('gpl-show') && !popover.contains(e.target) && !optionsBtn.contains(e.target)) {
+                closePopover();
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && popover.classList.contains('gpl-show')) {
+                closePopover();
+            }
+        });
+
         wrapper.appendChild(exportBtn);
+        wrapper.appendChild(dividerOptions);
+        wrapper.appendChild(optionsBtn);
+        wrapper.appendChild(dividerTables);
+        wrapper.appendChild(toggleTablesBtn);
+        wrapper.appendChild(dividerCollapse);
+        wrapper.appendChild(collapseBtn);
 
         document.body.appendChild(wrapper);
+    }
+
+    function applyCustomTablesVisibility() {
+        document.body.classList.toggle('gpl-tables-disabled', !isCustomTablesEnabled);
+        const toggleBtn = document.getElementById('gpl-toggle-tables-btn');
+        if (toggleBtn) {
+            toggleBtn.classList.toggle('active', isCustomTablesEnabled);
+            toggleBtn.title = GPL.t(isCustomTablesEnabled ? 'toggleTablesOnTooltip' : 'toggleTablesOffTooltip');
+        }
+
+        if (!isCustomTablesEnabled) {
+            // 1. Stop width & lazy observers completely (0ms overhead when disabled)
+            disconnectTableWidthObserver();
+            disconnectTableLazyObserver();
+            // 2. Restore every native table cleanly & clear metadata
+            document.querySelectorAll('[data-gpl-enhanced="true"]').forEach(block => {
+                const hiddenTarget = block._gplHiddenTarget || block;
+                if (block._gplHiddenClass) hiddenTarget.classList.remove(block._gplHiddenClass);
+                block.removeAttribute('data-gpl-enhanced');
+                delete block._gplWrapper;
+                delete block._gplCustomTable;
+                delete block._gplLastFingerprint;
+                delete block._gplLastUpdated;
+                delete block._gplHiddenTarget;
+                delete block._gplHiddenClass;
+                delete block._gplUserShowOriginal;
+            });
+            // 3. Physically detach ALL custom table DOM nodes (reclaims ~2,650 nodes / -21.7% DOM!)
+            document.querySelectorAll('.gpl-custom-table-wrapper').forEach(w => w.remove());
+        } else {
+            // Clean fresh pass: removes any orphans, sets --gpl-table-width once, rebuilds every table
+            cleanupOrphanedWrappers();
+            initTableWidthObserver();
+            updateTableWidthVar(true);
+            enhanceTables(true);
+        }
+    }
+
+    function setCustomTablesEnabled(enabled, persist = false) {
+        isCustomTablesEnabled = !!enabled;
+        applyCustomTablesVisibility();
+        if (persist) {
+            chrome.storage.local.set({ gpl_custom_tables_enabled: isCustomTablesEnabled });
+        }
     }
 
     async function readCurrentClipboard() {
@@ -321,8 +769,22 @@
     }
 
     function extractTextCriticalMethod(el) {
-        const markdownEl = el.querySelector('.markdown');
-        return markdownEl ? markdownEl.innerText : GPL.t('textExtractionError');
+        const markdownEl = el.querySelector('.markdown') ||
+            el.querySelector('[data-model-response-turn-id]') ||
+            el.querySelector('[data-highlight-to-ask-host]');
+        if (markdownEl) {
+            const inner = (markdownEl.innerText || '').trim();
+            if (inner) return inner;
+            const clone = markdownEl.cloneNode(true);
+            clone.querySelectorAll('[data-testid="chat-response-action-bar"], [data-testid="table-more-options-button"]').forEach(n => n.remove());
+            const blockSelector = 'p, li, pre, tr, h1, h2, h3, h4, h5, h6';
+            const blocks = Array.from(clone.querySelectorAll(blockSelector)).filter(b => !b.parentElement?.closest(blockSelector));
+            if (blocks.length > 0) {
+                return blocks.map(b => (b.textContent || '').trim()).filter(Boolean).join('\n\n');
+            }
+            return (clone.textContent || '').trim() || GPL.t('textExtractionError');
+        }
+        return GPL.t('textExtractionError');
     }
 
     async function copyToClipboardRobust(text) {
@@ -385,48 +847,100 @@
         return await copyToClipboardRobust(text);
     }
 
-    async function exportEntireChat(forceHumanMode) {
+    async function exportEntireChat(forceHumanMode, optionsOverride = null) {
+        const activeOptions = optionsOverride || exportOptions || { scope: 'all', lastN: 5, safeMode: !!forceHumanMode };
         if (!document.getElementById('gpl-export-styles')) {
             const style = document.createElement('style');
             style.id = 'gpl-export-styles';
             style.textContent = `
                 @keyframes gpl-spin { 100% { transform: rotate(360deg); } }
+                @keyframes gpl-shimmer {
+                    0% { background-position: 200% 0; }
+                    100% { background-position: -200% 0; }
+                }
                 .gpl-floating-export-panel {
-                    position: fixed; bottom: 84px; right: 24px;
-                    background: var(--gem-sys-color--surface, #1e1e1e);
-                    color: var(--gem-sys-color--on-surface, #e3e3e3);
-                    padding: 16px 24px; border-radius: 12px;
-                    box-shadow: 0 4px 20px rgba(0,0,0,0.2);
-                    z-index: 10000; display: flex; align-items: center; gap: 16px;
+                    position: fixed; bottom: 72px; right: 20px;
+                    background: var(--gpl-surface-glass, #1e1f20);
+                    color: var(--gpl-text-color, #e3e3e3);
+                    padding: 16px 20px; border-radius: 20px;
+                    box-shadow: 0 12px 32px var(--gpl-shadow-color, rgba(0,0,0,0.22)), 0 2px 6px rgba(0,0,0,0.06);
+                    z-index: 10000; display: flex; flex-direction: column; gap: 10px;
                     direction: rtl;
-                    border: 1px solid rgba(255,255,255,0.05);
-                    transition: opacity 0.3s ease;
-                    min-width: 320px;
+                    border: 1px solid var(--gpl-border-color, rgba(255,255,255,0.1));
+                    transition: opacity 0.25s ease, transform 0.25s ease;
+                    width: 340px; max-width: calc(100vw - 40px);
+                    box-sizing: border-box;
+                }
+                .gpl-export-panel-top {
+                    display: flex; align-items: center; gap: 10px;
+                }
+                .gpl-export-meta {
+                    display: flex; align-items: center; gap: 8px;
+                    font-size: 11.5px; color: var(--gpl-secondary-text-color, #888);
+                }
+                .gpl-export-badge {
+                    background: var(--gpl-primary-soft-bg, rgba(11,87,208,0.1));
+                    color: var(--gpl-primary-color, #0b57d0);
+                    padding: 2px 8px; border-radius: 9999px; font-weight: 600; font-size: 11px;
+                }
+                .gpl-progress-track {
+                    width: 100%; height: 7px; border-radius: 9999px;
+                    background: var(--gpl-secondary-color, rgba(0,0,0,0.06));
+                    overflow: hidden; position: relative;
+                }
+                .gpl-progress-fill {
+                    height: 100%; width: 0%; border-radius: 9999px;
+                    background: linear-gradient(90deg, #0b57d0, #4285f4, #7baaf7);
+                    transition: width 0.28s cubic-bezier(0.2, 0, 0, 1);
+                }
+                .gpl-theme-active-dark .gpl-progress-fill {
+                    background: linear-gradient(90deg, #669df6, #8ab4f8, #a8c7fa);
+                }
+                .gpl-progress-fill.gpl-indeterminate {
+                    width: 100% !important;
+                    background: linear-gradient(90deg, transparent, #4285f4, #0b57d0, transparent);
+                    background-size: 200% 100%;
+                    animation: gpl-shimmer 1.4s ease-in-out infinite;
                 }
                 .gpl-export-spinner {
-                    width: 20px; height: 20px;
-                    border: 3px solid var(--gem-sys-color--surface-variant, #444);
-                    border-top-color: #1a73e8; border-radius: 50%;
-                    animation: gpl-spin 1s linear infinite;
+                    width: 18px; height: 18px; flex-shrink: 0;
+                    border: 2.5px solid var(--gpl-border-color, rgba(255,255,255,0.15));
+                    border-top-color: var(--gpl-primary-color, #0b57d0); border-radius: 50%;
+                    animation: gpl-spin 0.85s linear infinite;
                 }
-                #gpl-cancel-export-btn:hover { background: #d93025 !important; }
+                #gpl-cancel-export-btn {
+                    border-radius: 9999px !important;
+                    background: var(--gpl-danger-soft-bg, rgba(217,48,37,0.12)) !important;
+                    color: var(--gpl-danger-color, #d93025) !important;
+                    border: none !important;
+                    padding: 5px 12px !important;
+                    font-size: 12px !important;
+                    font-weight: 600 !important;
+                    cursor: pointer !important;
+                    transition: all 0.16s ease !important;
+                    flex-shrink: 0;
+                }
+                #gpl-cancel-export-btn:hover {
+                    background: var(--gpl-danger-color, #d93025) !important;
+                    color: #ffffff !important;
+                }
                 
-                .gpl-name-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); backdrop-filter: blur(4px); z-index: 100000; display: flex; align-items: center; justify-content: center; direction: rtl; opacity: 0; transition: opacity 0.3s ease; }
+                .gpl-name-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 100000; display: flex; align-items: center; justify-content: center; direction: rtl; opacity: 0; transition: opacity 0.2s ease; }
                 .gpl-name-modal-overlay.gpl-lang-en { direction: ltr; }
-                .gpl-name-modal-card { background: var(--gem-sys-color--surface, #1e1e1e); color: var(--gem-sys-color--on-surface, #e3e3e3); border: 1px solid rgba(255,255,255,0.08); border-radius: 16px; padding: 28px 32px; width: 90%; max-width: 480px; box-shadow: 0 12px 40px rgba(0,0,0,0.35); transform: translateY(20px); transition: transform 0.3s ease; }
+                .gpl-name-modal-card { background: var(--gpl-bg-color, #1e1f20); color: var(--gpl-text-color, #e3e3e3); border: 1px solid var(--gpl-border-color, rgba(255,255,255,0.1)); border-radius: 24px; padding: 28px 32px; width: 92%; max-width: 480px; box-shadow: 0 24px 64px var(--gpl-shadow-color, rgba(0,0,0,0.35)); transform: translateY(16px) scale(0.98); transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
                 .gpl-name-modal-overlay.gpl-show { opacity: 1; }
-                .gpl-name-modal-overlay.gpl-show .gpl-name-modal-card { transform: translateY(0); }
-                .gpl-name-modal-title { font-size: 20px; font-weight: bold; margin: 0 0 8px 0; }
-                .gpl-name-modal-desc { font-size: 13px; color: var(--gem-sys-color--on-surface-variant, #aaa); margin: 0 0 20px 0; line-height: 1.5; }
-                .gpl-name-modal-input { width: 100%; background: transparent; border: 1px solid var(--gem-sys-color--outline, #555); color: inherit; padding: 12px 16px; border-radius: 10px; font-size: 15px; outline: none; transition: border-color 0.2s; box-sizing: border-box; margin-bottom: 14px; }
-                .gpl-name-modal-input:focus { border-color: #1a73e8; }
+                .gpl-name-modal-overlay.gpl-show .gpl-name-modal-card { transform: translateY(0) scale(1); }
+                .gpl-name-modal-title { font-size: 19px; font-weight: 700; margin: 0 0 8px 0; }
+                .gpl-name-modal-desc { font-size: 13px; color: var(--gpl-secondary-text-color, #aaa); margin: 0 0 18px 0; line-height: 1.6; }
+                .gpl-name-modal-input { width: 100%; background: var(--gpl-secondary-color, transparent); border: 1px solid var(--gpl-border-color, #555); color: inherit; padding: 12px 16px; border-radius: 14px; font-size: 14.5px; outline: none; transition: border-color 0.2s, box-shadow 0.2s; box-sizing: border-box; margin-bottom: 14px; }
+                .gpl-name-modal-input:focus { border-color: var(--gpl-primary-color, #0b57d0); box-shadow: 0 0 0 3px var(--gpl-glow-color, rgba(11,87,208,0.15)); }
                 .gpl-name-modal-copy-btn {
                     width: 100%;
-                    background: rgba(26, 115, 232, 0.1);
-                    color: #8ab4f8;
-                    border: 1px solid rgba(138, 180, 248, 0.35);
-                    padding: 12px 16px;
-                    border-radius: 10px;
+                    background: var(--gpl-primary-soft-bg, rgba(138, 180, 248, 0.14));
+                    color: var(--gpl-primary-color, #8ab4f8);
+                    border: 1px solid transparent;
+                    padding: 11px 16px;
+                    border-radius: 9999px;
                     font-size: 14px;
                     font-weight: 600;
                     cursor: pointer;
@@ -440,60 +954,26 @@
                     user-select: none;
                 }
                 .gpl-name-modal-copy-btn:hover {
-                    background: rgba(26, 115, 232, 0.2);
-                    border-color: #8ab4f8;
-                    color: #aecbfa;
+                    filter: brightness(0.96);
                     transform: translateY(-1px);
-                    box-shadow: 0 4px 12px rgba(26, 115, 232, 0.15);
                 }
                 .gpl-name-modal-copy-btn:active {
                     transform: translateY(0);
                 }
                 .gpl-name-modal-copy-btn.gpl-copied {
-                    background: rgba(19, 115, 51, 0.2) !important;
-                    border-color: #34a853 !important;
+                    background: rgba(0, 128, 82, 0.14) !important;
+                    color: #008052 !important;
+                    border-color: rgba(0, 128, 82, 0.28) !important;
+                }
+                .gpl-theme-active-dark .gpl-name-modal-copy-btn.gpl-copied {
+                    background: rgba(129, 201, 149, 0.18) !important;
                     color: #81c995 !important;
-                    box-shadow: 0 0 12px rgba(52, 168, 83, 0.2) !important;
+                    border-color: rgba(129, 201, 149, 0.35) !important;
                 }
-                .gpl-name-modal-btn { background: #1a73e8; color: #fff; border: none; padding: 12px 24px; border-radius: 10px; font-size: 15px; font-weight: bold; cursor: pointer; width: 100%; transition: background 0.2s, transform 0.2s; box-shadow: 0 2px 8px rgba(138, 180, 248, 0.2); }
-                .gpl-name-modal-btn:hover { background: #a1c2fa; transform: translateY(-1px); box-shadow: 0 4px 12px rgba(138, 180, 248, 0.3); }
-                .gpl-name-modal-btn#gpl-final-filename-cancel { background: #5f6368 !important; color: #fff !important; box-shadow: none !important; border-color: transparent !important; }
-                .gpl-name-modal-btn#gpl-final-filename-cancel:hover { background: #70757a !important; transform: translateY(0); }
-
-                body.light-theme .gpl-name-modal-card,
-                body.gpl-theme-active-light .gpl-name-modal-card {
-                    background: #ffffff;
-                    color: #202124;
-                    border-color: #dadce0;
-                    box-shadow: 0 12px 40px rgba(60,64,67,0.18);
-                }
-                body.light-theme .gpl-name-modal-desc,
-                body.gpl-theme-active-light .gpl-name-modal-desc {
-                    color: #5f6368;
-                }
-                body.light-theme .gpl-name-modal-input,
-                body.gpl-theme-active-light .gpl-name-modal-input {
-                    border-color: #dadce0;
-                    color: #202124;
-                }
-                body.light-theme .gpl-name-modal-copy-btn,
-                body.gpl-theme-active-light .gpl-name-modal-copy-btn {
-                    background: #f1f3f4;
-                    border-color: #dadce0;
-                    color: #1a73e8;
-                }
-                body.light-theme .gpl-name-modal-copy-btn:hover,
-                body.gpl-theme-active-light .gpl-name-modal-copy-btn:hover {
-                    background: #e8f0fe;
-                    border-color: #1a73e8;
-                    color: #174ea6;
-                }
-                body.light-theme .gpl-name-modal-copy-btn.gpl-copied,
-                body.gpl-theme-active-light .gpl-name-modal-copy-btn.gpl-copied {
-                    background: #e6f4ea !important;
-                    border-color: #34a853 !important;
-                    color: #137333 !important;
-                }
+                .gpl-name-modal-btn { background: var(--gpl-primary-color, #0b57d0); color: var(--gpl-on-primary, #fff); border: none; padding: 11px 22px; border-radius: 9999px; font-size: 14.5px; font-weight: 600; cursor: pointer; width: 100%; transition: all 0.2s ease; }
+                .gpl-name-modal-btn:hover { background: var(--gpl-primary-hover-color, #0842a0); transform: translateY(-1px); box-shadow: 0 4px 14px var(--gpl-glow-color, rgba(11,87,208,0.2)); }
+                .gpl-name-modal-btn#gpl-final-filename-cancel { background: var(--gpl-secondary-color, #5f6368) !important; color: var(--gpl-text-color, #fff) !important; border: 1px solid var(--gpl-border-color, transparent) !important; box-shadow: none !important; }
+                .gpl-name-modal-btn#gpl-final-filename-cancel:hover { background: var(--gpl-secondary-hover-color, #70757a) !important; transform: translateY(0); }
             `;
             document.head.appendChild(style);
         }
@@ -502,16 +982,49 @@
         panel.id = 'gpl-export-panel';
         panel.className = 'gpl-floating-export-panel' + (GPL.currentLang === 'en' ? ' gpl-lang-en' : '');
         panel.innerHTML = `
-            <div class="gpl-export-spinner" id="gpl-export-spinner-icon"></div>
-            <div style="display: flex; flex-direction: column; gap: 4px; flex-grow: 1;">
-                <p id="gpl-export-status" style="margin:0;font-size:14px;font-weight:bold;">${GPL.t('preparing')}</p>
-                <p style="margin:0;font-size:11px;color:#888;">${GPL.t('waitInTab')}</p>
+            <div class="gpl-export-panel-top">
+                <div class="gpl-export-spinner" id="gpl-export-spinner-icon"></div>
+                <p id="gpl-export-status" style="margin:0;font-size:13.5px;font-weight:600;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${GPL.t('preparing')}</p>
+                <button type="button" id="gpl-cancel-export-btn">${GPL.t('stop')}</button>
             </div>
-            <button id="gpl-cancel-export-btn" style="background: #ea4335; color: white; border: none; padding: 6px 16px; border-radius: 8px; cursor: pointer; font-size: 13px; font-weight: bold; box-shadow: 0 2px 4px rgba(0,0,0,0.2); transition: 0.2s;">${GPL.t('stop')}</button>
+            <div class="gpl-progress-track">
+                <div class="gpl-progress-fill gpl-indeterminate" id="gpl-export-progress-fill"></div>
+            </div>
+            <div class="gpl-export-meta">
+                <span class="gpl-export-badge" id="gpl-export-count-badge" style="display:none;">0 / 0</span>
+                <span id="gpl-export-percent" style="font-weight:600;"></span>
+                <span id="gpl-export-elapsed" style="margin-inline-start:auto;"></span>
+            </div>
+            <p id="gpl-export-substatus" style="margin:0;font-size:11.5px;color:var(--gpl-secondary-text-color,#888);">${GPL.t('waitInTab')}</p>
         `;
         document.body.appendChild(panel);
         const statusText = document.getElementById('gpl-export-status');
+        const subStatusText = document.getElementById('gpl-export-substatus');
         const spinnerIcon = document.getElementById('gpl-export-spinner-icon');
+        const progressFill = document.getElementById('gpl-export-progress-fill');
+        const countBadge = document.getElementById('gpl-export-count-badge');
+        const percentText = document.getElementById('gpl-export-percent');
+        const elapsedText = document.getElementById('gpl-export-elapsed');
+
+        const exportStartTs = Date.now();
+        const elapsedTimer = setInterval(() => {
+            const sec = Math.max(0, Math.floor((Date.now() - exportStartTs) / 1000));
+            if (elapsedText) elapsedText.textContent = GPL.t('exportElapsed', { sec });
+        }, 500);
+
+        const setProgress = (current, total) => {
+            if (!total || total <= 0) return;
+            const pct = Math.min(100, Math.round((current / total) * 100));
+            if (progressFill) {
+                progressFill.classList.remove('gpl-indeterminate');
+                progressFill.style.width = `${pct}%`;
+            }
+            if (countBadge) {
+                countBadge.style.display = 'inline-flex';
+                countBadge.textContent = GPL.t('exportProgressCount', { current, total });
+            }
+            if (percentText) percentText.textContent = `${pct}%`;
+        };
 
         let isExportCancelled = false;
         document.getElementById('gpl-cancel-export-btn').onclick = () => {
@@ -525,7 +1038,7 @@
         rawTitle = rawTitle.replace(" - Gemini", "").replace("Gemini", "").trim();
         
         if (!rawTitle || rawTitle === "صفحه‌ی چت با AI" || rawTitle === "AI Chat Page" || rawTitle.toLowerCase() === "gemini") {
-            const firstQueryEl = document.querySelector('user-query');
+            const firstQueryEl = document.querySelector('user-query, [data-test-id="user-query"], [data-testid="user-query"]');
             if (firstQueryEl) {
                 let firstText = getCleanPromptFromDOM(firstQueryEl).trim();
                 firstText = firstText.replace(/\n/g, ' ').replace(/\s+/g, ' ');
@@ -536,23 +1049,43 @@
             }
         }
 
-        const scrollContainer = document.querySelector('.chat-history-scroll-container') || document.documentElement;
+        const bridgeReady = await checkClipboardBridge();
+        const scrollContainer = findRealChatScrollContainer();
         const originalScrollTop = scrollContainer.scrollTop;
         
-        let lastScrollHeight = scrollContainer.scrollHeight;
-        let attempts = 0;
-        while(attempts < 10) { 
-            if (isExportCancelled) break;
-            statusText.innerText = GPL.t('loadingOlder');
-            scrollContainer.scrollTop = 0;
-            await new Promise(r => setTimeout(r, 800));
-            if (scrollContainer.scrollHeight === lastScrollHeight) break;
-            lastScrollHeight = scrollContainer.scrollHeight;
-            attempts++;
+        // Smart older-message loading: only scroll & wait when needed, checking BOTH height and message count
+        if (activeOptions.scope !== 'last_n' && scrollContainer.scrollHeight > scrollContainer.clientHeight + 20) {
+            let lastScrollHeight = scrollContainer.scrollHeight;
+            let lastMsgCount = document.querySelectorAll(MESSAGE_SELECTOR).length;
+            let attempts = 0;
+            while (attempts < 10) {
+                if (isExportCancelled) break;
+                statusText.innerText = GPL.t('loadingOlder');
+                scrollContainer.scrollTop = 0;
+                await new Promise(r => setTimeout(r, 650));
+                const curHeight = scrollContainer.scrollHeight;
+                const curMsgCount = document.querySelectorAll(MESSAGE_SELECTOR).length;
+                if (curHeight <= lastScrollHeight && curMsgCount <= lastMsgCount) break;
+                lastScrollHeight = curHeight;
+                lastMsgCount = curMsgCount;
+                attempts++;
+            }
         }
 
-        const elements = document.querySelectorAll('user-query, model-response');
-        let fullChatMarkdown = `# 📝 ${GPL.t('chatTitle')}: ${rawTitle}\n\n*${GPL.t('date')}: ${new Date().toLocaleString(GPL.currentLang === 'en' ? 'en-US' : 'fa-IR')}*\n\n---\n\n`;
+        const rawElements = Array.from(document.querySelectorAll(MESSAGE_SELECTOR));
+        let elements = rawElements.filter(el => !rawElements.some(other => other !== el && other.contains(el)));
+
+        // Apply selected export scope
+        if (activeOptions.scope === 'ai_only') {
+            elements = elements.filter(isModelResponseElement);
+        } else if (activeOptions.scope === 'user_only') {
+            elements = elements.filter(isUserQueryElement);
+        } else if (activeOptions.scope === 'last_n') {
+            const count = Math.max(1, parseInt(activeOptions.lastN, 10) || 5);
+            if (elements.length > count) {
+                elements = elements.slice(-count);
+            }
+        }
 
         let hasCriticalFailures = false;
         let isModelButtonBroken = false;
@@ -561,42 +1094,76 @@
         let isUserButtonConfirmedWorking = false;
 
         const executeCopyProcess = async (el, index) => {
-            const isUser = el.tagName.toLowerCase() === 'user-query';
+            const isUser = isUserQueryElement(el);
             const nativeCopyBtn = isUser ? findUserQueryCopyButton(el) : findModelResponseCopyButton(el);
             if (!nativeCopyBtn) return null;
 
+            // PRIMARY (MV3 MAIN-world bridge): instant, exact capture, zero clipboard mutation, captureId-isolated.
+            // Uses generous 15s timeout & up to 3 attempts by default so slow Gemini responses still succeed reliably
+            // without exposing a separate Safe Mode switch. (The legacy slow/human fallback below is intentionally kept
+            // in source code in case a future Gemini change ever needs GPL_SHOW_SAFE_MODE_TOGGLE = true.)
+            if (bridgeReady) {
+                const useSafePacing = GPL_SHOW_SAFE_MODE_TOGGLE && !!forceHumanMode;
+                const maxAttempts = 3;
+                const timeoutMs = useSafePacing ? 18000 : 15000;
+                for (let attempt = 0; attempt < maxAttempts; attempt++) {
+                    if (isExportCancelled) return null;
+                    if (attempt > 0 && (el.hasAttribute('data-turn-content-visibility') || getComputedStyle(el).contentVisibility === 'auto')) {
+                        try {
+                            el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                            await new Promise(r => setTimeout(r, 80));
+                        } catch (err) {}
+                    }
+                    const captureId = `gpl_${Date.now()}_${index}_${attempt}_${Math.random().toString(36).slice(2, 8)}`;
+                    const captured = await captureTextViaBridge(nativeCopyBtn, {
+                        captureId,
+                        timeoutMs,
+                        slowThresholdMs: 2500,
+                        isCancelledFn: () => isExportCancelled,
+                        onSlow: () => {
+                            if (subStatusText) subStatusText.textContent = GPL.t('waitingGeminiSlow', { index: index + 1 });
+                        },
+                        suppressClipboard: true
+                    });
+                    if (subStatusText) subStatusText.textContent = GPL.t('waitInTab');
+                    if (captured) {
+                        if (useSafePacing) {
+                            await new Promise(r => setTimeout(r, 300));
+                        }
+                        return captured;
+                    }
+                    if (attempt < maxAttempts - 1 && !isExportCancelled) {
+                        statusText.innerText = GPL.t('retryingMessage', { index: index + 1 });
+                        await new Promise(r => setTimeout(r, 700 * (attempt + 1)));
+                    }
+                }
+                return null;
+            }
+
+            if (el.hasAttribute('data-turn-content-visibility') || getComputedStyle(el).contentVisibility === 'auto') {
+                try {
+                    el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    await new Promise(r => setTimeout(r, 60));
+                } catch(err) {}
+            }
+
+            // COMPATIBILITY FALLBACK (used only if tab wasn't refreshed after extension install/reload)
             if (!forceHumanMode) {
                 const uniqueMarkerFast = `GEMINI_WAITING_FAST_${Date.now()}_${index}`;
                 const markerWrittenFast = await writeToClipboardSafe(uniqueMarkerFast);
                 
                 if (markerWrittenFast) {
-                    let interceptedText = null;
-                    const onIntercept = (e) => {
-                        if (e.detail) interceptedText = e.detail;
-                    };
-                    document.addEventListener('GPL_ClipboardWrite', onIntercept, { once: true });
-
                     try { nativeCopyBtn.focus(); } catch(err) {}
                     nativeCopyBtn.click();
 
-                    for (let i = 0; i < 35; i++) {
-                        if (isExportCancelled) {
-                            document.removeEventListener('GPL_ClipboardWrite', onIntercept);
-                            return null;
-                        }
-                        if (interceptedText) {
-                            document.removeEventListener('GPL_ClipboardWrite', onIntercept);
-                            return interceptedText;
-                        }
+                    for (let i = 0; i < 40; i++) {
+                        if (isExportCancelled) return null;
                         await new Promise(r => setTimeout(r, 100));
                         const currentText = await readCurrentClipboard();
-                        
                         if (currentText && currentText !== uniqueMarkerFast) {
-                            document.removeEventListener('GPL_ClipboardWrite', onIntercept);
                             return currentText;
                         }
                     }
-                    document.removeEventListener('GPL_ClipboardWrite', onIntercept);
                 }
             }
 
@@ -607,12 +1174,18 @@
             try { nativeCopyBtn.focus(); } catch(err) {}
             nativeCopyBtn.click();
 
-            const toastContainer = document.querySelector('.cdk-overlay-container');
+            const hasVisibleToast = () => {
+                const containers = document.querySelectorAll('.cdk-overlay-container, [data-luminous-snackbar-host]');
+                for (const c of containers) {
+                    if (c.innerHTML.trim() !== '') return true;
+                }
+                return false;
+            };
             let toastAppeared = false;
 
-            for (let i = 0; i < 150; i++) {
+            for (let i = 0; i < 120; i++) {
                 if (isExportCancelled) return null;
-                if (toastContainer && toastContainer.innerHTML.trim() !== '') {
+                if (hasVisibleToast()) {
                     toastAppeared = true;
                     break;
                 }
@@ -620,36 +1193,33 @@
             }
 
             if (toastAppeared) {
-                for (let i = 0; i < 80; i++) {
+                for (let i = 0; i < 60; i++) {
                     if (isExportCancelled) return null;
-                    if (!toastContainer || toastContainer.innerHTML.trim() === '') break;
+                    if (!hasVisibleToast()) break;
                     await new Promise(r => setTimeout(r, 100));
                 }
 
                 let text = await readCurrentClipboard();
                 if (text && text !== uniqueMarkerStrict) {
-                    const waitTime = forceHumanMode ? 500 : 2000;
-                    await new Promise(r => setTimeout(r, waitTime));
+                    await new Promise(r => setTimeout(r, forceHumanMode ? 450 : 900));
                     return text;
                 }
             }
 
             if (isExportCancelled) return null;
             statusText.innerText = GPL.t('retryingMessage', { index: index + 1 });
-            
-            await new Promise(r => setTimeout(r, 2000));
+            await new Promise(r => setTimeout(r, 1000));
             if (isExportCancelled) return null;
 
             const retryMarker = `GEMINI_WAITING_RETRY_${Date.now()}_${index}`;
             await writeToClipboardSafe(retryMarker);
-
             try { nativeCopyBtn.focus(); } catch(err) {}
             nativeCopyBtn.click();
 
             toastAppeared = false;
-            for (let i = 0; i < 150; i++) { 
+            for (let i = 0; i < 120; i++) {
                 if (isExportCancelled) return null;
-                if (toastContainer && toastContainer.innerHTML.trim() !== '') {
+                if (hasVisibleToast()) {
                     toastAppeared = true;
                     break;
                 }
@@ -657,16 +1227,15 @@
             }
 
             if (toastAppeared) {
-                for (let i = 0; i < 80; i++) {
+                for (let i = 0; i < 60; i++) {
                     if (isExportCancelled) return null;
-                    if (!toastContainer || toastContainer.innerHTML.trim() === '') break;
+                    if (!hasVisibleToast()) break;
                     await new Promise(r => setTimeout(r, 100));
                 }
             }
 
             let finalText = await readCurrentClipboard();
-            await new Promise(r => setTimeout(r, 2000));
-
+            await new Promise(r => setTimeout(r, 600));
             if (finalText && finalText !== retryMarker) {
                 return finalText;
             }
@@ -677,12 +1246,14 @@
         let firstUserQueryText = null;
         let restOfChatMarkdown = '';
 
+        setProgress(0, elements.length);
         for (let i = 0; i < elements.length; i++) {
             if (isExportCancelled) break;
 
             const el = elements[i];
+            setProgress(i, elements.length);
             
-            if (el.tagName.toLowerCase() === 'user-query') {
+            if (isUserQueryElement(el)) {
                 statusText.innerText = GPL.t('extractingMessage', { index: i + 1, total: elements.length });
                 let text = null;
 
@@ -725,7 +1296,7 @@
                     restOfChatMarkdown += `### 👤 THE_User:\n${text}\n\n`;
                 }
             } 
-            else if (el.tagName.toLowerCase() === 'model-response') {
+            else if (isModelResponseElement(el)) {
                 statusText.innerText = GPL.t('extractingMessage', { index: i + 1, total: elements.length });
                 
                 let copiedContent = null;
@@ -762,8 +1333,11 @@
                     restOfChatMarkdown += `### 🤖 THE_AI:\n${copiedContent}\n\n---\n\n`;
                 }
             }
+            setProgress(i + 1, elements.length);
         }
 
+        clearInterval(elapsedTimer);
+        setProgress(elements.length, elements.length);
         const dateFormatted = new Date().toLocaleString(GPL.currentLang === 'en' ? 'en-US' : 'fa-IR');
 
         const generateFullMarkdown = (title, includeHeader) => {
@@ -798,45 +1372,56 @@
         panel.remove();
         scrollContainer.scrollTop = originalScrollTop;
 
+        const currentChatId = getCurrentGeminiChatId();
         const exportResult = await new Promise(resolve => {
             chrome.storage.local.get({
                 gpl_export_include_header: true,
                 gpl_export_download: true,
-                gpl_export_save_library: true
+                gpl_export_save_library: true,
+                gpl_markdown_chats: []
             }, (settings) => {
+                const existingChat = currentChatId
+                    ? (settings.gpl_markdown_chats || []).find(c => c.chatId === currentChatId)
+                    : null;
+
                 const overlay = document.createElement('div');
                 overlay.className = 'gpl-name-modal-overlay' + (GPL.currentLang === 'en' ? ' gpl-lang-en' : '');
                 overlay.innerHTML = `
                     <div class="gpl-name-modal-card">
                         <h2 class="gpl-name-modal-title">${GPL.t('exportSuccessTitle')}</h2>
                         <p class="gpl-name-modal-desc">${GPL.t('exportSuccessDesc')}</p>
-                        <input type="text" class="gpl-name-modal-input" id="gpl-final-filename-input" value="${rawTitle}">
+                        <input type="text" class="gpl-name-modal-input" id="gpl-final-filename-input">
                         
                         <button type="button" class="gpl-name-modal-copy-btn" id="gpl-final-copy-btn">
                             <span class="gpl-copy-icon">📋</span>
                             <span id="gpl-final-copy-btn-text">${GPL.t('copyFullMarkdown')}</span>
                         </button>
 
-                        <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; padding: 12px 16px; border-radius: 8px; background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.05);">
-                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; user-select: none;">
-                                <input type="checkbox" id="gpl-opt-header" ${settings.gpl_export_include_header !== false ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: #1a73e8; cursor: pointer;">
+                        <div style="display: flex; flex-direction: column; gap: 12px; margin-bottom: 24px; padding: 12px 16px; border-radius: 14px; background: var(--gpl-secondary-color); border: 1px solid var(--gpl-border-color);">
+                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13.5px; user-select: none;">
+                                <input type="checkbox" id="gpl-opt-header" ${settings.gpl_export_include_header !== false ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: var(--gpl-primary-color); cursor: pointer;">
                                 <span>${GPL.t('includeHeaderOption')}</span>
                             </label>
-                            <div style="display: flex; gap: 20px;">
-                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; user-select: none;">
-                                    <input type="checkbox" id="gpl-opt-download" ${settings.gpl_export_download ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: #1a73e8; cursor: pointer;">
+                            <div style="display: flex; gap: 20px; flex-wrap: wrap;">
+                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13.5px; user-select: none;">
+                                    <input type="checkbox" id="gpl-opt-download" ${settings.gpl_export_download ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: var(--gpl-primary-color); cursor: pointer;">
                                     <span>${GPL.t('downloadMarkdownOption')}</span>
                                 </label>
-                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; user-select: none;">
-                                    <input type="checkbox" id="gpl-opt-library" ${settings.gpl_export_save_library ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: #1a73e8; cursor: pointer;">
+                                <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13.5px; user-select: none;">
+                                    <input type="checkbox" id="gpl-opt-library" ${settings.gpl_export_save_library ? 'checked' : ''} style="width: 16px; height: 16px; accent-color: var(--gpl-primary-color); cursor: pointer;">
                                     <span>${GPL.t('addToLibraryOption')}</span>
                                 </label>
                             </div>
+                            ${existingChat ? `
+                            <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 13px; user-select: none; color: var(--gpl-primary-color);">
+                                <input type="checkbox" id="gpl-opt-update-existing" checked style="width: 16px; height: 16px; accent-color: var(--gpl-primary-color); cursor: pointer;">
+                                <span>${GPL.t('updateExistingChatOption')}</span>
+                            </label>` : ''}
                         </div>
     
                         <div style="display: flex; gap: 10px;">
                             <button type="button" class="gpl-name-modal-btn" id="gpl-final-filename-submit" style="flex: 2;">${GPL.t('confirmAndFinish')}</button>
-                            <button type="button" class="gpl-name-modal-btn" id="gpl-final-filename-cancel" style="flex: 1; background: #5f6368; border-color: #5f6368;">${GPL.t('cancel')}</button>
+                            <button type="button" class="gpl-name-modal-btn" id="gpl-final-filename-cancel" style="flex: 1;">${GPL.t('cancel')}</button>
                         </div>
                     </div>
                 `;
@@ -846,6 +1431,7 @@
                 overlay.classList.add('gpl-show');
     
                 const input = document.getElementById('gpl-final-filename-input');
+                input.value = rawTitle;
                 const copyBtn = document.getElementById('gpl-final-copy-btn');
                 const copyBtnText = document.getElementById('gpl-final-copy-btn-text');
                 const copyIcon = copyBtn ? copyBtn.querySelector('.gpl-copy-icon') : null;
@@ -854,6 +1440,7 @@
                 const chkHeader = document.getElementById('gpl-opt-header');
                 const chkDownload = document.getElementById('gpl-opt-download');
                 const chkLibrary = document.getElementById('gpl-opt-library');
+                const chkUpdateExisting = document.getElementById('gpl-opt-update-existing');
                 let copyResetTimeout = null;
     
                 input.focus();
@@ -904,29 +1491,47 @@
                         }
                     };
                 }
-    
+
+                let closed = false;
+                const onEscKey = (e) => {
+                    if (e.key === 'Escape') {
+                        e.preventDefault();
+                        cancelModal();
+                    }
+                };
                 const finish = () => {
+                    if (closed) return;
+                    closed = true;
+                    document.removeEventListener('keydown', onEscKey);
                     const name = input.value.trim() || rawTitle;
                     const incHeader = chkHeader ? chkHeader.checked : true;
                     const dl = chkDownload.checked;
                     const lib = chkLibrary.checked;
+                    const updateExisting = chkUpdateExisting ? chkUpdateExisting.checked : false;
     
                     overlay.classList.remove('gpl-show');
                     setTimeout(() => {
                         overlay.remove();
-                        resolve({ finalTitle: name, doIncludeHeader: incHeader, doDownload: dl, doSaveLibrary: lib });
-                    }, 300);
+                        resolve({ finalTitle: name, doIncludeHeader: incHeader, doDownload: dl, doSaveLibrary: lib, updateExisting });
+                    }, 220);
                 };
-    
-                submitBtn.onclick = finish;
-                
-                cancelBtn.onclick = () => {
+                const cancelModal = () => {
+                    if (closed) return;
+                    closed = true;
+                    document.removeEventListener('keydown', onEscKey);
                     overlay.classList.remove('gpl-show');
                     setTimeout(() => {
                         overlay.remove();
                         resolve({ cancelled: true });
-                    }, 300);
+                    }, 220);
                 };
+    
+                submitBtn.onclick = finish;
+                cancelBtn.onclick = cancelModal;
+                overlay.onclick = (e) => {
+                    if (e.target === overlay) cancelModal();
+                };
+                document.addEventListener('keydown', onEscKey);
     
                 input.onkeydown = (e) => {
                     if (e.key === 'Enter') finish();
@@ -935,20 +1540,35 @@
         });
     
         if (exportResult.cancelled) return;
-        const { finalTitle, doIncludeHeader, doDownload, doSaveLibrary } = exportResult;
+        const { finalTitle, doIncludeHeader, doDownload, doSaveLibrary, updateExisting } = exportResult;
     
         const finalChatMarkdown = generateFullMarkdown(finalTitle, doIncludeHeader);
         
         if (doSaveLibrary) {
             chrome.storage.local.get({ gpl_markdown_chats: [] }, (data) => {
                 const chats = data.gpl_markdown_chats;
-                const newId = Date.now();
-                chats.push({
-                    id: newId,
-                    title: finalTitle,
-                    date: new Date().toISOString(),
-                    content: finalChatMarkdown
-                });
+                const existingIdx = (updateExisting && currentChatId)
+                    ? chats.findIndex(c => c.chatId === currentChatId)
+                    : -1;
+                if (existingIdx !== -1) {
+                    chats[existingIdx] = {
+                        ...chats[existingIdx],
+                        title: finalTitle,
+                        date: new Date().toISOString(),
+                        content: finalChatMarkdown,
+                        chatId: currentChatId,
+                        url: location.href
+                    };
+                } else {
+                    chats.push({
+                        id: Date.now(),
+                        title: finalTitle,
+                        date: new Date().toISOString(),
+                        content: finalChatMarkdown,
+                        chatId: currentChatId,
+                        url: location.href
+                    });
+                }
                 chrome.storage.local.set({ gpl_markdown_chats: chats });
             });
         }
@@ -971,8 +1591,8 @@
     
         if (hasCriticalFailures) {
             setTimeout(() => {
-                alert(GPL.t('exportSuccessAlert'));
-            }, 500);
+                GPL.toast(GPL.t('exportSuccessAlert'), 'warning', 7500);
+            }, 350);
         }
     }
 
@@ -1066,22 +1686,49 @@
         document.getElementById('gpl-stop-alarm-btn').onclick = stopAlarmSound;
     }
 
+    function getNewUiInputSlots() {
+        const promptInput = document.querySelector('[data-testid="prompt-input"]') || document.querySelector('form [role="textbox"][contenteditable="true"]');
+        if (!promptInput) return null;
+        const form = promptInput.closest('form');
+        if (!form) return null;
+        const grid = Array.from(form.children).find(el => el.tagName === 'DIV' && el.children.length >= 3);
+        if (!grid) return null;
+
+        const leadingCol = grid.children[0];
+        const trailingCol = grid.children[2];
+        const leadingFlex = leadingCol?.querySelector('div') || leadingCol;
+        const trailingFlex = trailingCol || null;
+        return { form, grid, promptInput, leadingFlex, trailingFlex };
+    }
+
+    function getPromptEditorElement() {
+        return document.querySelector('.ql-editor') ||
+            document.querySelector('[data-testid="prompt-input"]') ||
+            document.querySelector('form [role="textbox"][contenteditable="true"]');
+    }
+
     function handleNotifyFeature() {
         const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
-        const buttonsWrapper = document.querySelector('input-area-v2 .input-buttons-wrapper-bottom');
+        const oldButtonsWrapper = document.querySelector('input-area-v2 .input-buttons-wrapper-bottom');
+        const newSlots = !oldButtonsWrapper ? getNewUiInputSlots() : null;
+        const buttonsWrapper = oldButtonsWrapper || newSlots?.trailingFlex;
 
         if (stopButton && buttonsWrapper) {
             if (document.getElementById('gpl-notify-container')) return;
 
             const notifyContainer = document.createElement('div');
             notifyContainer.id = 'gpl-notify-container';
-            notifyContainer.style.cssText = 'display: flex;';
+            notifyContainer.style.cssText = 'display: flex; align-items: center; gap: 6px;';
 
-            const sendButtonContainer = buttonsWrapper.querySelector('.send-button-container');
-            if (sendButtonContainer) {
-                buttonsWrapper.insertBefore(notifyContainer, sendButtonContainer);
+            if (oldButtonsWrapper) {
+                const sendButtonContainer = oldButtonsWrapper.querySelector('.send-button-container');
+                if (sendButtonContainer) {
+                    oldButtonsWrapper.insertBefore(notifyContainer, sendButtonContainer);
+                } else {
+                    return;
+                }
             } else {
-                return;
+                buttonsWrapper.insertBefore(notifyContainer, buttonsWrapper.firstChild);
             }
 
             chrome.storage.local.get({ gpl_notification_setting: 'none' }, (data) => {
@@ -1157,10 +1804,36 @@
     }
 
     function applyPromptRtlStyle() {
-        const editor = document.querySelector('.ql-editor');
+        const editor = getPromptEditorElement();
         const button = document.getElementById('gpl-prompt-rtl-toggle-btn');
-        if (editor) editor.style.direction = isPromptRtlActive ? 'rtl' : 'ltr';
+        if (editor) {
+            const dir = isPromptRtlActive ? 'rtl' : 'ltr';
+            editor.style.direction = dir;
+            editor.style.textAlign = isPromptRtlActive ? 'right' : 'left';
+            editor.setAttribute('dir', dir);
+            // Also align sibling placeholder overlay in new Gemini UI
+            if (editor.hasAttribute('data-testid')) {
+                const placeholder = editor.parentElement?.querySelector('span[aria-hidden], span');
+                if (placeholder && !placeholder.contains(editor)) {
+                    placeholder.style.direction = dir;
+                    placeholder.style.textAlign = isPromptRtlActive ? 'right' : 'left';
+                }
+            }
+        }
         if (button) button.classList.toggle('active', isPromptRtlActive);
+    }
+
+    function ensureLeadingInputSlot() {
+        const oldSlot = document.querySelector('input-area-v2 .leading-actions-wrapper');
+        if (oldSlot) return { container: oldSlot, isNewUi: false };
+        const newSlots = getNewUiInputSlots();
+        if (newSlots?.leadingFlex) {
+            newSlots.leadingFlex.style.display = 'flex';
+            newSlots.leadingFlex.style.alignItems = 'center';
+            newSlots.leadingFlex.style.gap = '2px';
+            return { container: newSlots.leadingFlex, isNewUi: true };
+        }
+        return null;
     }
 
     function initializeRtlFeatures() {
@@ -1196,53 +1869,74 @@
             applyCanvasRtlStyle();
         }
 
-        const leadingActions = document.querySelector('input-area-v2 .leading-actions-wrapper');
-        if (leadingActions && !document.getElementById('gpl-prompt-rtl-toggle-btn')) {
+        const slot = ensureLeadingInputSlot();
+        if (slot && !document.getElementById('gpl-prompt-rtl-toggle-btn')) {
             const promptRtlButton = createButton('', GPL.icons.rtl, (e) => {
                 e.stopPropagation();
+                e.preventDefault();
                 isPromptRtlActive = !isPromptRtlActive;
                 applyPromptRtlStyle();
             });
+            promptRtlButton.type = 'button';
             promptRtlButton.id = 'gpl-prompt-rtl-toggle-btn';
             promptRtlButton.title = GPL.t('inputRtlTooltip');
-            promptRtlButton.classList.add('gpl-input-action-button');
+            promptRtlButton.classList.add(slot.isNewUi ? 'gpl-lumi-input-btn' : 'gpl-input-action-button');
             
             const libraryButton = document.getElementById('open-library-btn');
-            if(libraryButton) leadingActions.insertBefore(promptRtlButton, libraryButton);
-            else leadingActions.appendChild(promptRtlButton);
+            if (libraryButton && libraryButton.parentNode === slot.container) {
+                slot.container.insertBefore(promptRtlButton, libraryButton);
+            } else {
+                slot.container.appendChild(promptRtlButton);
+            }
         }
         applyPromptRtlStyle();
     }
 
     function addActionButtonsToMessages() {
-        document.querySelectorAll('user-query:not(.gpl-processed)').forEach(userQuery => {
-            const buttonContainer = document.createElement('div');
-            buttonContainer.className = 'gemini-pro-tools-buttons';
-            buttonContainer.style.marginTop = '8px';
-            buttonContainer.style.textAlign = 'right';
+        const attachSaveHandler = (btn, userQuery) => async (e) => {
+            e.stopPropagation();
+            e.preventDefault();
+            const nativeCopyBtn = findUserQueryCopyButton(userQuery);
+            const originalHTML = btn.innerHTML;
+            const markSaved = () => {
+                btn.classList.add('gpl-save-confirmed');
+                btn.innerHTML = `<span style="font-size:12px;">✓</span><span class="gpt-button-text">${GPL.t('savedSuccess')}</span>`;
+                setTimeout(() => {
+                    btn.classList.remove('gpl-save-confirmed');
+                    btn.innerHTML = originalHTML;
+                }, 2000);
+            };
+            
+            const savePromptUnified = (text) => {
+                chrome.storage.local.get({ prompts: [] }, (data) => {
+                    const prompts = data.prompts;
+                    if (prompts.some(p => p.text === text)) {
+                        btn.innerHTML = `<span class="gpt-button-text">${GPL.t('alreadySaved')}</span>`;
+                        setTimeout(() => { btn.innerHTML = originalHTML; }, 2000);
+                        return;
+                    }
+                    const cleanTitle = text.trim().replace(/\n/g, ' ').substring(0, 40) + '...';
+                    prompts.push({ id: Date.now(), title: cleanTitle, text });
+                    chrome.storage.local.set({ prompts }, markSaved);
+                });
+            };
 
-            const savePromptBtn = createButton(GPL.t('savePromptBtn'), GPL.icons.save, async (e) => {
-                e.stopPropagation();
-                const btn = e.currentTarget;
-                const nativeCopyBtn = findUserQueryCopyButton(userQuery);
-                
-                if (nativeCopyBtn) {
-                    let textResult = null;
-                    let caught = false;
-                    const onCopy = (evt) => {
-                        caught = true;
-                        if (evt.detail) textResult = evt.detail;
-                    };
-                    document.addEventListener('GPL_ClipboardWrite', onCopy);
-                    
+            if (nativeCopyBtn) {
+                let textResult = null;
+                const bridgeReady = await checkClipboardBridge();
+
+                if (bridgeReady) {
+                    textResult = await captureTextViaBridge(nativeCopyBtn, {
+                        captureId: `gpl_save_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        timeoutMs: 8000,
+                        suppressClipboard: true
+                    });
+                } else {
                     const marker = `GEMINI_PROMPT_SAVE_${Date.now()}`;
                     await writeToClipboardSafe(marker);
-
                     try { nativeCopyBtn.focus(); } catch(err) {}
                     nativeCopyBtn.click();
-                    
                     for (let s = 0; s < 30; s++) {
-                        if (caught && textResult) break;
                         const clip = await readCurrentClipboard();
                         if (clip && clip !== marker) {
                             textResult = clip;
@@ -1250,30 +1944,62 @@
                         }
                         await new Promise(r => setTimeout(r, 100));
                     }
-                    document.removeEventListener('GPL_ClipboardWrite', onCopy);
-                    
-                    if (!textResult) {
-                        textResult = getCleanPromptFromDOM(userQuery);
-                    }
-                    savePrompt((textResult || '').replace(/\u00A0/g, ' '), btn);
-                } else {
-                    let textToSave = getCleanPromptFromDOM(userQuery).replace(/\u00A0/g, ' ');
-                    savePrompt(textToSave, btn);
                 }
-            });
+                
+                if (!textResult) {
+                    textResult = getCleanPromptFromDOM(userQuery);
+                }
+                savePromptUnified((textResult || '').replace(/\u00A0/g, ' '));
+            } else {
+                savePromptUnified(getCleanPromptFromDOM(userQuery).replace(/\u00A0/g, ' '));
+            }
+        };
+
+        // Old Angular UI
+        document.querySelectorAll('user-query:not(.gpl-processed)').forEach(userQuery => {
+            const buttonContainer = document.createElement('div');
+            buttonContainer.className = 'gemini-pro-tools-buttons';
+            buttonContainer.style.marginTop = '8px';
+            buttonContainer.style.textAlign = 'right';
+
+            const savePromptBtn = createButton(GPL.t('savePromptBtn'), GPL.icons.save, null);
+            savePromptBtn.type = 'button';
+            savePromptBtn.onclick = attachSaveHandler(savePromptBtn, userQuery);
 
             buttonContainer.appendChild(savePromptBtn);
             userQuery.querySelector('.query-content')?.appendChild(buttonContainer);
             userQuery.classList.add('gpl-processed');
         });
 
-        document.querySelectorAll('model-response:not(.gpl-processed)').forEach(modelResponse => {
+        // New Luminous UI: integrate Save Prompt pill directly inside [data-testid="user-turn-actions"]
+        document.querySelectorAll('section[data-test-id="user-query"]:not(.gpl-processed)').forEach(userQuery => {
+            const actionsBar = userQuery.querySelector('[data-testid="user-turn-actions"]');
+            if (!actionsBar) return;
+            if (!actionsBar.querySelector('.gpl-lumi-turn-btn')) {
+                const savePromptBtn = createButton(GPL.t('savePromptBtn'), GPL.icons.save, null, 'gpl-lumi-turn-btn');
+                savePromptBtn.type = 'button';
+                savePromptBtn.title = GPL.t('savePromptBtn');
+                savePromptBtn.onclick = attachSaveHandler(savePromptBtn, userQuery);
+                actionsBar.appendChild(savePromptBtn);
+            }
+            userQuery.classList.add('gpl-processed');
+        });
+
+        document.querySelectorAll('model-response:not(.gpl-processed), section[data-test-id="model-response"]:not(.gpl-processed)').forEach(modelResponse => {
             modelResponse.classList.add('gpl-processed');
         });
     }
 
     function applyTheme() {
-        const isLightTheme = document.body.classList.contains('light-theme');
+        let isLightTheme = document.body.classList.contains('light-theme');
+        if (!isLightTheme && !document.body.classList.contains('dark-theme')) {
+            // Fallback: inspect body background luminance
+            const rgb = getComputedStyle(document.body).backgroundColor.match(/\d+/g);
+            if (rgb && rgb.length >= 3) {
+                const luminance = (0.299 * +rgb[0] + 0.587 * +rgb[1] + 0.114 * +rgb[2]);
+                isLightTheme = luminance > 128;
+            }
+        }
         document.body.classList.toggle('gpl-theme-active-light', isLightTheme);
         document.body.classList.toggle('gpl-theme-active-dark', !isLightTheme);
         const modal = document.getElementById('gemini-prompt-library-modal');
@@ -1283,15 +2009,20 @@
     }
 
     function addLibraryButtonToInput() {
-        const leadingActions = document.querySelector('input-area-v2 .leading-actions-wrapper');
-        if (leadingActions && !document.getElementById('open-library-btn')) {
+        const slot = ensureLeadingInputSlot();
+        if (slot && !document.getElementById('open-library-btn')) {
             const libraryBtn = document.createElement('button');
+            libraryBtn.type = 'button';
             libraryBtn.id = 'open-library-btn';
-            libraryBtn.className = 'gpl-button gpl-input-action-button';
+            libraryBtn.className = slot.isNewUi ? 'gpl-button gpl-lumi-input-btn' : 'gpl-button gpl-input-action-button';
             libraryBtn.innerHTML = GPL.icons.library;
             libraryBtn.title = GPL.t('openPromptLibraryTooltip');
-            libraryBtn.addEventListener('click', GPL.toggleModal);
-            leadingActions.appendChild(libraryBtn);
+            libraryBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                GPL.toggleModal();
+            });
+            slot.container.appendChild(libraryBtn);
         }
     }
 
@@ -1306,6 +2037,11 @@
         if (forceHumanEl) {
             const labelEl = forceHumanEl.closest('.gpl-toggle-switch');
             if (labelEl) labelEl.title = GPL.t('forceHumanModeTitle');
+        }
+
+        const toggleTablesBtn = document.getElementById('gpl-toggle-tables-btn');
+        if (toggleTablesBtn) {
+            toggleTablesBtn.title = GPL.t(isCustomTablesEnabled ? 'toggleTablesOnTooltip' : 'toggleTablesOffTooltip');
         }
         
         const notifyBtn = document.getElementById('gpl-notify-btn');
@@ -1345,72 +2081,221 @@
         });
     }
 
-    // Initialize global ResizeObserver for efficient width updates
-    let gplGlobalObserver = null;
-    let observedSidenav = false;
-    let observedChatWindow = false;
+    // --- Zero-Reflow Width Observer (ONE observer, width-only, updates ONE CSS variable) ---
+    let gplTableWidthObserver = null;
+    let gplObservedTranscriptEl = null;
+    let gplWindowResizeTimer = null;
+    let gplLastTranscriptWidth = 0;
+    let gplLastTableWidthPx = 0;
 
-    function initGlobalObservers() {
-        if (!gplGlobalObserver) {
-            let isAdjusting = false;
-            gplGlobalObserver = new ResizeObserver(() => {
-                if (isAdjusting) return;
-                isAdjusting = true;
-                requestAnimationFrame(() => {
-                    const wrappers = document.querySelectorAll('.gpl-custom-table-wrapper');
-                    wrappers.forEach(wrapper => {
-                        if (wrapper.gplAdjustWidth) wrapper.gplAdjustWidth();
-                    });
-                    isAdjusting = false;
-                });
-            });
-            gplGlobalObserver.observe(document.body);
-        }
-        
-        if (!observedSidenav) {
-            const sidenav = document.querySelector('sidenav-with-history-container');
-            if (sidenav) {
-                gplGlobalObserver.observe(sidenav);
-                observedSidenav = true;
-            }
-        }
-        if (!observedChatWindow) {
-            const chatWindow = document.querySelector('chat-window') || document.querySelector('infinite-scroller');
-            if (chatWindow) {
-                gplGlobalObserver.observe(chatWindow);
-                observedChatWindow = true;
-            }
+    function getTranscriptContainer() {
+        return document.querySelector('[data-testid="chat-split-transcript-column"]') ||
+            document.querySelector('[data-chat-scrollport]') ||
+            document.querySelector('chat-window') ||
+            document.querySelector('infinite-scroller.chat-history') ||
+            document.querySelector('infinite-scroller');
+    }
+
+    function updateTableWidthVar(force = false) {
+        const transcriptEl = getTranscriptContainer();
+        if (!transcriptEl) return;
+        const scroller = document.querySelector('[data-chat-scrollport], infinite-scroller.chat-history');
+        const containerRect = transcriptEl.getBoundingClientRect();
+        const rawWidth = scroller && scroller.clientWidth
+            ? Math.min(containerRect.width, scroller.clientWidth)
+            : containerRect.width;
+        if (rawWidth <= 0) return;
+
+        if (!force && Math.abs(rawWidth - gplLastTranscriptWidth) <= 1) return;
+        gplLastTranscriptWidth = rawWidth;
+
+        const paddingPx = rawWidth < 640 ? 16 : 32;
+        const targetWidth = Math.max(240, Math.round(rawWidth - paddingPx * 2));
+        if (force || Math.abs(targetWidth - gplLastTableWidthPx) > 1) {
+            gplLastTableWidthPx = targetWidth;
+            document.documentElement.style.setProperty('--gpl-table-width', `${targetWidth}px`);
         }
     }
 
-    function populateCustomTable(originalTable, customTable) {
-        customTable.innerHTML = '';
+    function handleWindowResizeForTables() {
+        if (gplWindowResizeTimer) clearTimeout(gplWindowResizeTimer);
+        gplWindowResizeTimer = setTimeout(() => updateTableWidthVar(false), 120);
+    }
 
+    function initTableWidthObserver() {
+        if (!isCustomTablesEnabled) return;
+        const transcriptEl = getTranscriptContainer();
+        if (!transcriptEl) return;
+
+        if (gplTableWidthObserver && gplObservedTranscriptEl === transcriptEl) {
+            return;
+        }
+        disconnectTableWidthObserver();
+
+        if (window.ResizeObserver) {
+            gplTableWidthObserver = new ResizeObserver((entries) => {
+                if (!entries || !entries.length) return;
+                const width = entries[0].contentRect ? entries[0].contentRect.width : transcriptEl.getBoundingClientRect().width;
+                if (Math.abs(width - gplLastTranscriptWidth) > 1) {
+                    updateTableWidthVar(true);
+                }
+            });
+            gplTableWidthObserver.observe(transcriptEl);
+            gplObservedTranscriptEl = transcriptEl;
+        }
+        window.addEventListener('resize', handleWindowResizeForTables, { passive: true });
+        updateTableWidthVar(true);
+    }
+
+    function disconnectTableWidthObserver() {
+        if (gplTableWidthObserver) {
+            gplTableWidthObserver.disconnect();
+            gplTableWidthObserver = null;
+        }
+        gplObservedTranscriptEl = null;
+        if (gplWindowResizeTimer) {
+            clearTimeout(gplWindowResizeTimer);
+            gplWindowResizeTimer = null;
+        }
+        window.removeEventListener('resize', handleWindowResizeForTables);
+    }
+
+    // --- Single IntersectionObserver for Lazy Table Cloning (ideal for low-end CPUs / low RAM / GPU-less PCs) ---
+    let gplTableLazyObserver = null;
+    let gplLazyTableRegistry = new WeakMap();
+
+    function disconnectTableLazyObserver() {
+        if (gplTableLazyObserver) {
+            gplTableLazyObserver.disconnect();
+            gplTableLazyObserver = null;
+        }
+        gplLazyTableRegistry = new WeakMap();
+    }
+
+    function ensureTableLazyObserver() {
+        if (gplTableLazyObserver || typeof IntersectionObserver === 'undefined') return gplTableLazyObserver;
+        gplTableLazyObserver = new IntersectionObserver((entries) => {
+            if (!isCustomTablesEnabled) return;
+            const now = Date.now();
+            for (let i = 0; i < entries.length; i++) {
+                const entry = entries[i];
+                if (!entry.isIntersecting) continue;
+                const target = entry.target;
+                gplTableLazyObserver.unobserve(target);
+                const meta = gplLazyTableRegistry.get(target);
+                if (!meta || !meta.originalTable.isConnected || !meta.block.isConnected) continue;
+                gplLazyTableRegistry.delete(target);
+                enhanceSingleTable(meta.block, meta.originalTable, meta.insertionTarget, meta.hiddenTarget, meta.hiddenClass, false, true, now);
+            }
+        }, { rootMargin: '800px 0px' });
+        return gplTableLazyObserver;
+    }
+
+    function scheduleOrEnhanceTable(block, originalTable, insertionTarget, hiddenTarget, hiddenClass, isGenerating, forceUpdate, now, activeOnly) {
+        // Already enhanced: check for updates directly
+        if (block._gplWrapper && block._gplWrapper.isConnected && block._gplWrapper.parentNode === insertionTarget.parentNode) {
+            enhanceSingleTable(block, originalTable, insertionTarget, hiddenTarget, hiddenClass, isGenerating, forceUpdate, now);
+            return;
+        }
+        // Build immediately when actively streaming or if IntersectionObserver is unavailable
+        const io = (!activeOnly && !isGenerating) ? ensureTableLazyObserver() : null;
+        if (!io) {
+            enhanceSingleTable(block, originalTable, insertionTarget, hiddenTarget, hiddenClass, isGenerating, forceUpdate, now);
+            return;
+        }
+        // Also build immediately if already within ~800px of viewport to avoid any visible swap
+        const rect = block.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom >= -800 && rect.top <= window.innerHeight + 800) {
+            enhanceSingleTable(block, originalTable, insertionTarget, hiddenTarget, hiddenClass, isGenerating, forceUpdate, now);
+            return;
+        }
+        // Far offscreen: defer cloning until user scrolls within 800px (huge RAM/CPU savings on long chats!)
+        if (!gplLazyTableRegistry.has(block)) {
+            gplLazyTableRegistry.set(block, { block, originalTable, insertionTarget, hiddenTarget, hiddenClass });
+            io.observe(block);
+        }
+    }
+
+    // O(1) structural fingerprint — avoids cloning/allocating 316KB+ of innerHTML strings
+    function getTableFingerprint(table) {
+        const rows = table.rows;
+        const rowCount = rows.length;
+        if (rowCount === 0) return '0';
+        const firstCells = rows[0].cells.length;
+        const lastRow = rows[rowCount - 1];
+        const lastCells = lastRow.cells.length;
+        const lastCell = lastCells > 0 ? lastRow.cells[lastCells - 1] : null;
+        const lastTextLen = lastCell ? (lastCell.textContent || '').length : 0;
+        const firstLastCell = firstCells > 0 ? rows[0].cells[firstCells - 1] : null;
+        const firstTextLen = firstLastCell ? (firstLastCell.textContent || '').length : 0;
+        return `${rowCount}:${firstCells}:${lastCells}:${firstTextLen}:${lastTextLen}`;
+    }
+
+    function cleanupOrphanedWrappers() {
+        const seenBlocks = new Set();
+        document.querySelectorAll('.gpl-custom-table-wrapper').forEach(wrapper => {
+            const block = wrapper._gplSourceBlock;
+            const srcTable = wrapper._gplSourceTable;
+            const target = wrapper._gplInsertionTarget || block;
+            if (
+                !block || !block.isConnected ||
+                !srcTable || !srcTable.isConnected ||
+                !target || !target.isConnected ||
+                block._gplWrapper !== wrapper ||
+                seenBlocks.has(block) ||
+                wrapper.parentNode !== target.parentNode
+            ) {
+                wrapper.remove();
+                return;
+            }
+            seenBlocks.add(block);
+        });
+    }
+
+    function populateCustomTable(originalTable, customTable) {
         const hasPersian = (text) => /[ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهیآأإءئؤ]/.test(text || '');
 
-        const fixMarkdown = (html) => {
-            let fixed = html;
+        const sanitizeHtml = (html) => (typeof DOMPurify !== 'undefined' && DOMPurify.sanitize)
+            ? DOMPurify.sanitize(html)
+            : html;
+
+        const formatCellHtml = (cell) => {
+            let rawHtml;
+            if (cell.querySelector('[data-table-cell-divider]')) {
+                const clone = cell.cloneNode(true);
+                clone.querySelectorAll('[data-table-cell-divider]').forEach(n => n.remove());
+                rawHtml = clone.innerHTML;
+            } else {
+                rawHtml = cell.innerHTML;
+            }
+            const hasMath = !!cell.querySelector('.katex, math, [data-math]');
+            if (hasMath || (!rawHtml.includes('*') && !rawHtml.includes('`'))) {
+                return sanitizeHtml(rawHtml);
+            }
+            let fixed = rawHtml;
             fixed = fixed.replace(/\*\*([^\*]+)\*\*/g, '<strong>$1</strong>');
             fixed = fixed.replace(/\*([^\*]+)\*/g, '<em>$1</em>');
             fixed = fixed.replace(/`([^`]+)`/g, '<code>$1</code>');
-            return fixed;
+            return sanitizeHtml(fixed);
         };
 
+        const tableFrag = document.createDocumentFragment();
         const copyHeaders = originalTable.querySelectorAll('thead tr');
-        const newThead = document.createElement('thead');
-        copyHeaders.forEach(tr => {
-            const newTr = document.createElement('tr');
-            tr.querySelectorAll('th').forEach(th => {
-                const newTh = document.createElement('th');
-                newTh.innerHTML = fixMarkdown(th.innerHTML);
-                const rawText = th.innerText.trim();
-                if (!hasPersian(rawText)) newTh.classList.add('gpl-cell-ltr');
-                else newTh.classList.add('gpl-cell-rtl');
-                newTr.appendChild(newTh);
+        if (copyHeaders.length) {
+            const newThead = document.createElement('thead');
+            copyHeaders.forEach(tr => {
+                const newTr = document.createElement('tr');
+                tr.querySelectorAll('th').forEach(th => {
+                    const newTh = document.createElement('th');
+                    newTh.innerHTML = formatCellHtml(th);
+                    const rawText = (th.textContent || '').trim();
+                    newTh.classList.add(hasPersian(rawText) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
+                    newTr.appendChild(newTh);
+                });
+                newThead.appendChild(newTr);
             });
-            newThead.appendChild(newTr);
-        });
-        if (copyHeaders.length) customTable.appendChild(newThead);
+            tableFrag.appendChild(newThead);
+        }
 
         let copyBodyRows = originalTable.querySelectorAll('tbody tr');
         if (!copyBodyRows.length) {
@@ -1421,159 +2306,166 @@
             const newTr = document.createElement('tr');
             tr.querySelectorAll('td').forEach(td => {
                 const newTd = document.createElement('td');
-                newTd.innerHTML = fixMarkdown(td.innerHTML);
-                const rawText = td.innerText.trim();
-                if (!hasPersian(rawText)) newTd.classList.add('gpl-cell-ltr');
-                else newTd.classList.add('gpl-cell-rtl');
+                newTd.innerHTML = formatCellHtml(td);
+                const rawText = (td.textContent || '').trim();
+                newTd.classList.add(hasPersian(rawText) ? 'gpl-cell-rtl' : 'gpl-cell-ltr');
                 newTr.appendChild(newTd);
             });
             newTbody.appendChild(newTr);
         });
-        customTable.appendChild(newTbody);
+        tableFrag.appendChild(newTbody);
+
+        customTable.textContent = '';
+        customTable.appendChild(tableFrag);
     }
 
-    function enhanceTables(forceUpdate = false) {
+    function enhanceSingleTable(block, originalTable, insertionTarget, hiddenTarget, hiddenClass, isGenerating, forceUpdate, now) {
+        if (!block._gplWrapper || !block._gplWrapper.isConnected || block._gplWrapper.parentNode !== insertionTarget.parentNode) {
+            if (block._gplWrapper) {
+                block._gplWrapper.remove();
+            }
+            const rows = originalTable.rows;
+            if (!rows || rows.length === 0) return;
+
+            const hasExternalFooter = hiddenTarget !== block;
+            block.setAttribute('data-gpl-enhanced', 'true');
+            block._gplHiddenClass = hiddenClass;
+            block._gplHiddenTarget = hiddenTarget;
+            block._gplUserShowOriginal = false;
+            hiddenTarget.classList.add(hiddenClass);
+
+            const container = document.createElement('div');
+            container.className = 'gpl-custom-table-wrapper' + (hasExternalFooter ? ' gpl-has-external-footer' : '');
+            container._gplSourceBlock = block;
+            container._gplSourceTable = originalTable;
+            container._gplInsertionTarget = insertionTarget;
+            
+            const controls = document.createElement('div');
+            controls.className = 'gpl-table-controls';
+            controls.setAttribute('data-hide-from-message-actions', '');
+            controls.setAttribute('unselectable', 'on');
+
+            let isOriginalVisible = false;
+            let isRtl = true;
+
+            const toggleOriginalBtn = document.createElement('button');
+            toggleOriginalBtn.type = 'button';
+            toggleOriginalBtn.className = 'gpl-table-control-btn';
+            toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eye}</span> <span>${GPL.t('showOriginalTable')}</span>`;
+            
+            const flipDirBtn = document.createElement('button');
+            flipDirBtn.type = 'button';
+            flipDirBtn.className = 'gpl-table-control-btn';
+            flipDirBtn.innerHTML = `<span>${GPL.icons.flip}</span> <span>${GPL.t('flipTableDirection')}</span>`;
+
+            const tableContainer = document.createElement('div');
+            tableContainer.className = 'gpl-custom-table-container gpl-custom-table-rtl';
+
+            const tableScroll = document.createElement('div');
+            tableScroll.className = 'gpl-custom-table-scroll';
+
+            const customTable = document.createElement('table');
+            customTable.className = 'gpl-custom-table';
+
+            populateCustomTable(originalTable, customTable);
+            tableScroll.appendChild(customTable);
+            tableContainer.appendChild(tableScroll);
+
+            toggleOriginalBtn.onclick = () => {
+                isOriginalVisible = !isOriginalVisible;
+                block._gplUserShowOriginal = isOriginalVisible;
+                if (isOriginalVisible) {
+                    hiddenTarget.classList.remove(hiddenClass);
+                    toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eyeOff}</span> <span>${GPL.t('hideOriginalTable')}</span>`;
+                } else {
+                    hiddenTarget.classList.add(hiddenClass);
+                    toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eye}</span> <span>${GPL.t('showOriginalTable')}</span>`;
+                }
+            };
+
+            flipDirBtn.onclick = () => {
+                isRtl = !isRtl;
+                tableContainer.className = 'gpl-custom-table-container ' + (isRtl ? 'gpl-custom-table-rtl' : 'gpl-custom-table-ltr');
+                flipDirBtn.classList.toggle('active', !isRtl);
+            };
+
+            controls.appendChild(flipDirBtn);
+            controls.appendChild(toggleOriginalBtn);
+            container.appendChild(controls);
+            container.appendChild(tableContainer);
+
+            insertionTarget.parentNode.insertBefore(container, insertionTarget);
+
+            block._gplWrapper = container;
+            block._gplCustomTable = customTable;
+            block._gplLastFingerprint = getTableFingerprint(originalTable);
+            block._gplLastUpdated = now;
+        } else {
+            const fingerprint = getTableFingerprint(originalTable);
+            if (fingerprint !== block._gplLastFingerprint) {
+                const timeSinceLastUpdate = now - (block._gplLastUpdated || 0);
+                if (forceUpdate || !isGenerating || timeSinceLastUpdate >= 2000) {
+                    populateCustomTable(originalTable, block._gplCustomTable);
+                    block._gplLastFingerprint = fingerprint;
+                    block._gplLastUpdated = now;
+                }
+            }
+        }
+    }
+
+    function enhanceTables(forceUpdate = false, activeOnly = false) {
+        if (!isCustomTablesEnabled) return;
+        // Skip table work completely while MD export is scrolling/copying
+        if (document.getElementById('gpl-export-panel')) return;
+
+        cleanupOrphanedWrappers();
+        initTableWidthObserver();
+
         const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
         const isGenerating = !!stopButton;
         const now = Date.now();
 
-        const tableBlocks = document.querySelectorAll('table-block');
-        tableBlocks.forEach(block => {
+        let rootScope = document;
+        if (activeOnly && isGenerating) {
+            const responses = document.querySelectorAll('model-response, section[data-test-id="model-response"]');
+            if (responses.length > 0) {
+                rootScope = responses[responses.length - 1];
+            }
+        }
+
+        // Old Angular UI tables
+        rootScope.querySelectorAll('table-block').forEach(block => {
             const originalTable = block.querySelector('table');
             if (!originalTable) return;
-
-            if (!block._gplWrapper || !document.contains(block._gplWrapper)) {
-                const rows = originalTable.querySelectorAll('tr');
-                if (rows.length === 0) return;
-
-                block.setAttribute('data-gpl-enhanced', 'true');
-                block.classList.add('gpl-original-table-hidden');
-
-                const container = document.createElement('div');
-                container.className = 'gpl-custom-table-wrapper';
-                
-                const controls = document.createElement('div');
-                controls.className = 'gpl-table-controls';
-
-                let isOriginalVisible = false;
-                let isRtl = false; // Default LTR as requested
-
-                const toggleOriginalBtn = document.createElement('button');
-                toggleOriginalBtn.className = 'gpl-table-control-btn';
-                toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eye}</span> <span>${GPL.t('showOriginalTable')}</span>`;
-                
-                const flipDirBtn = document.createElement('button');
-                flipDirBtn.className = 'gpl-table-control-btn';
-                flipDirBtn.innerHTML = `<span>${GPL.icons.flip}</span> <span>${GPL.t('flipTableDirection')}</span>`;
-
-                const tableContainer = document.createElement('div');
-                tableContainer.className = 'gpl-custom-table-container gpl-custom-table-ltr';
-
-                const customTable = document.createElement('table');
-                customTable.className = 'gpl-custom-table';
-
-                populateCustomTable(originalTable, customTable);
-                tableContainer.appendChild(customTable);
-
-                toggleOriginalBtn.onclick = () => {
-                    isOriginalVisible = !isOriginalVisible;
-                    if (isOriginalVisible) {
-                        block.classList.remove('gpl-original-table-hidden');
-                        toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eyeOff}</span> <span>${GPL.t('hideOriginalTable')}</span>`;
-                    } else {
-                        block.classList.add('gpl-original-table-hidden');
-                        toggleOriginalBtn.innerHTML = `<span>${GPL.icons.eye}</span> <span>${GPL.t('showOriginalTable')}</span>`;
-                    }
-                };
-
-                flipDirBtn.onclick = () => {
-                    isRtl = !isRtl;
-                    tableContainer.className = 'gpl-custom-table-container ' + (isRtl ? 'gpl-custom-table-rtl' : 'gpl-custom-table-ltr');
-                    flipDirBtn.classList.toggle('active', isRtl);
-                };
-
-                controls.appendChild(flipDirBtn);
-                controls.appendChild(toggleOriginalBtn);
-                container.appendChild(controls);
-                container.appendChild(tableContainer);
-
-                const insertionTarget = block.closest('.horizontal-scroll-wrapper') || block;
-                insertionTarget.parentNode.insertBefore(container, insertionTarget);
-
-                const adjustWidth = () => {
-                    // 1. Identify the usable chat pane area
-                    const chatWindow = document.querySelector('chat-window') || document.querySelector('infinite-scroller');
-                    const scrollPaneRect = chatWindow ? chatWindow.getBoundingClientRect() : { left: 0, right: window.innerWidth };
-                    
-                    const paddingPx = 32;
-                    const targetLeft = scrollPaneRect.left + paddingPx;
-                    const targetRight = scrollPaneRect.right - paddingPx;
-                    const targetElementWidth = Math.max(0, targetRight - targetLeft);
-                    
-                    // 2. Set dimensions and align-self to align predictively to start (right in RTL, left in LTR)
-                    container.style.width = targetElementWidth + 'px';
-                    container.style.minWidth = targetElementWidth + 'px';
-                    container.style.maxWidth = targetElementWidth + 'px';
-                    container.style.alignSelf = 'flex-start';
-                    container.style.margin = '24px 0';
-                    container.style.flex = '0 0 auto';
-                    
-                    // Reset transform to let the browser place the container naturally in the layout
-                    container.style.transform = '';
-                    
-                    // 3. Read the actual position computed by browser layout
-                    const actualRect = container.getBoundingClientRect();
-                    
-                    // 4. Calculate required physical shift to match the target coordinates exactly
-                    const shiftX = targetLeft - actualRect.left;
-                    
-                    // 5. Apply the precise translation
-                    container.style.transform = `translateX(${shiftX}px)`;
-                };
-                
-                // Expose the method so the observer can call it
-                container.gplAdjustWidth = adjustWidth;
-                block._gplAdjustWidth = adjustWidth;
-                block._gplWrapper = container;
-                block._gplCustomTable = customTable;
-                block._gplLastContent = originalTable.innerHTML;
-                block._gplLastUpdated = now;
-                
-                // Initial adjustment and start observer
-                setTimeout(adjustWidth, 50);
-                initGlobalObservers();
-                
-                if (window.ResizeObserver) {
-                    const chatPanel = block.closest('message-content') || block.parentNode;
-                    if (chatPanel) {
-                        let lastWidth = 0;
-                        const resizeObserver = new ResizeObserver(() => {
-                            const w = chatPanel.getBoundingClientRect().width;
-                            if (Math.abs(w - lastWidth) > 1) {
-                                lastWidth = w;
-                                adjustWidth();
-                            }
-                        });
-                        resizeObserver.observe(chatPanel);
-                    }
-                }
-            } else {
-                // Table already enhanced. Check if original content updated
-                const currentHtml = originalTable.innerHTML;
-                if (currentHtml !== block._gplLastContent) {
-                    const timeSinceLastUpdate = now - (block._gplLastUpdated || 0);
-                    // Update if forced (generation completed/idle), or not generating, or >= 10s since last update during generation
-                    if (forceUpdate || !isGenerating || timeSinceLastUpdate >= 10000) {
-                        populateCustomTable(originalTable, block._gplCustomTable);
-                        block._gplLastContent = currentHtml;
-                        block._gplLastUpdated = now;
-                        if (block._gplAdjustWidth) {
-                            block._gplAdjustWidth();
-                        }
-                    }
-                }
-            }
+            const insertionTarget = block.closest('.horizontal-scroll-wrapper') || block;
+            scheduleOrEnhanceTable(block, originalTable, insertionTarget, block, 'gpl-original-table-hidden', isGenerating, forceUpdate, now, activeOnly);
         });
+
+        // New Luminous UI tables (skip our own .gpl-custom-table)
+        const lumiSelector = rootScope === document
+            ? 'section[data-test-id="model-response"] table:not(.gpl-custom-table)'
+            : 'table:not(.gpl-custom-table)';
+        const isLumiRoot = rootScope === document || (rootScope.matches && rootScope.matches('section[data-test-id="model-response"]'));
+        if (isLumiRoot) {
+            rootScope.querySelectorAll(lumiSelector).forEach(originalTable => {
+                if (originalTable.closest('.gpl-custom-table-wrapper')) return;
+                let outerWrapper = originalTable;
+                for (let i = 0; i < 4 && outerWrapper; i++) {
+                    outerWrapper = outerWrapper.parentElement;
+                }
+                if (!outerWrapper || !outerWrapper.parentNode) return;
+                let hiddenTarget = outerWrapper;
+                if (outerWrapper.querySelector('[data-testid="table-more-options-button"]')) {
+                    const tableChild = Array.from(outerWrapper.children).find(ch => ch.contains(originalTable) && !ch.querySelector('[data-testid="table-more-options-button"]'));
+                    if (tableChild) hiddenTarget = tableChild;
+                } else {
+                    outerWrapper = originalTable.closest('[data-id$="-viewport"]') || originalTable.parentElement;
+                    hiddenTarget = outerWrapper;
+                }
+                if (!outerWrapper || !outerWrapper.parentNode) return;
+                scheduleOrEnhanceTable(outerWrapper, originalTable, outerWrapper, hiddenTarget, 'gpl-original-lumi-table-hidden', isGenerating, forceUpdate, now, activeOnly);
+            });
+        }
     }
 
     // Sync state changes across tabs
@@ -1587,6 +2479,37 @@
             }
             updateGeminiUITranslations();
             GPL.updateLanguageUI();
+        }
+        if (area === 'local' && changes.gpl_custom_tables_enabled !== undefined) {
+            setCustomTablesEnabled(changes.gpl_custom_tables_enabled.newValue, false);
+        }
+    });
+
+    // Load saved custom table toggle, collapse state & export options
+    chrome.storage.local.get({
+        gpl_custom_tables_enabled: true,
+        gpl_export_bar_collapsed: false,
+        gpl_export_options: { scope: 'all', lastN: 5, safeMode: false }
+    }, (data) => {
+        isCustomTablesEnabled = data.gpl_custom_tables_enabled !== false;
+        isExportBarCollapsed = !!data.gpl_export_bar_collapsed;
+        if (data.gpl_export_options && typeof data.gpl_export_options === 'object') {
+            // Always reset scope to 'all' on every page refresh; restore only lastN & safeMode
+            exportOptions = {
+                scope: 'all',
+                lastN: Math.min(500, Math.max(1, parseInt(data.gpl_export_options.lastN, 10) || 5)),
+                safeMode: !!data.gpl_export_options.safeMode
+            };
+        }
+        applyCustomTablesVisibility();
+        const wrap = document.getElementById('gpl-export-wrapper');
+        if (wrap) {
+            wrap.classList.toggle('gpl-collapsed', isExportBarCollapsed);
+            const cBtn = document.getElementById('gpl-collapse-bar-btn');
+            if (cBtn) {
+                cBtn.innerHTML = `<span class="gpl-icon">${isExportBarCollapsed ? GPL.icons.markdown : GPL.icons.chevronRight}</span>`;
+                cBtn.title = GPL.t(isExportBarCollapsed ? 'expandBarTooltip' : 'collapseBarTooltip');
+            }
         }
     });
 
@@ -1603,104 +2526,133 @@
         let mainObserverTimer = null;
         let lastRunTime = 0;
         let pendingRun = false;
+        let pendingTableChange = false;
         let wasGenerating = false;
         let generationTableInterval = null;
+        let lastHandledUrl = location.href;
 
-        const runEnhancements = (forceTableUpdate = false) => {
-            addActionButtonsToMessages();
-            addLibraryButtonToInput();
-            addExportChatButton();
-            handleNotifyFeature();
-            initializeRtlFeatures(); 
-            enhanceTables(forceTableUpdate);
+        const isOwnExtensionNode = (node) => {
+            if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+            const id = node.id || '';
+            if (id.startsWith('gpl-') || id === 'gemini-prompt-library-modal' || id === 'open-library-btn') return true;
+            if (node.closest && node.closest('#gpl-export-wrapper, #gpl-export-popover, #gpl-export-panel, #gemini-prompt-library-modal, #gpl-toast-stack, #gpl-confirm-overlay, .gpl-custom-table-wrapper, [data-luminous-snackbar-host], .cdk-overlay-container, [data-base-ui-portal]')) {
+                return true;
+            }
+            return false;
         };
 
-        const observer = new MutationObserver((mutations) => {
-            // Check if Gemini is actively generating (presence of stop button)
+        const nodeTouchesTableOrTurn = (node) => {
+            if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+            if (node.matches && node.matches('table, table-block, user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"]')) {
+                return true;
+            }
+            return !!(node.querySelector && node.querySelector('table, table-block, user-query, model-response, [data-test-id="user-query"], [data-test-id="model-response"]'));
+        };
+
+        const runEnhancements = (forceTableUpdate = false, activeOnly = false, shouldCheckTables = true) => {
+            // Track SPA route navigation to clean orphans and re-measure width once
+            if (location.href !== lastHandledUrl) {
+                lastHandledUrl = location.href;
+                cleanupOrphanedWrappers();
+                initTableWidthObserver();
+                updateTableWidthVar(true);
+                shouldCheckTables = true;
+            }
+
             const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
             const isGenerating = !!stopButton;
 
-            // Handle transition: generation finished
             if (wasGenerating && !isGenerating) {
                 if (generationTableInterval) {
                     clearInterval(generationTableInterval);
                     generationTableInterval = null;
                 }
-                enhanceTables(true);
-                setTimeout(() => enhanceTables(true), 500);
-                setTimeout(() => enhanceTables(true), 1500);
+                cleanupOrphanedWrappers();
+                enhanceTables(true, false);
+                setTimeout(() => enhanceTables(true, false), 500);
             }
             wasGenerating = isGenerating;
 
-            if (isGenerating) {
-                // Periodic timer during generation (checks every 3s if any table is >= 10s old)
-                if (!generationTableInterval) {
+            if (isGenerating && isCustomTablesEnabled) {
+                const responses = document.querySelectorAll('model-response, section[data-test-id="model-response"]');
+                const latest = responses.length ? responses[responses.length - 1] : null;
+                const latestHasTable = !!(latest && latest.querySelector('table, table-block'));
+                if (latestHasTable && !generationTableInterval) {
                     generationTableInterval = setInterval(() => {
                         const stillGen = !!document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
                         if (stillGen) {
-                            enhanceTables(false);
+                            enhanceTables(false, true);
                         } else {
                             clearInterval(generationTableInterval);
                             generationTableInterval = null;
-                            enhanceTables(true);
-                            setTimeout(() => enhanceTables(true), 500);
-                            setTimeout(() => enhanceTables(true), 1500);
+                            cleanupOrphanedWrappers();
+                            enhanceTables(true, false);
                         }
-                    }, 3000);
+                    }, 2000);
                 }
-            } else {
-                if (generationTableInterval) {
-                    clearInterval(generationTableInterval);
-                    generationTableInterval = null;
-                }
+            } else if (generationTableInterval) {
+                clearInterval(generationTableInterval);
+                generationTableInterval = null;
             }
 
-            // Optimize: Only trigger checks if elements (not text/attributes) were added/removed
-            let hasElementChanges = false;
+            addActionButtonsToMessages();
+            addLibraryButtonToInput();
+            addExportChatButton();
+            handleNotifyFeature();
+            initializeRtlFeatures();
+            if (shouldCheckTables) {
+                enhanceTables(forceTableUpdate, activeOnly);
+            }
+        };
+
+        const observer = new MutationObserver((mutations) => {
+            let hasExternalElementChange = false;
+            let touchedTables = false;
+
             for (let i = 0; i < mutations.length; i++) {
-                const added = mutations[i].addedNodes;
-                const removed = mutations[i].removedNodes;
-                for (let j = 0; j < added.length; j++) {
-                    if (added[j].nodeType === Node.ELEMENT_NODE) {
-                        hasElementChanges = true;
-                        break;
-                    }
-                }
-                if (hasElementChanges) break;
-                for (let j = 0; j < removed.length; j++) {
-                    if (removed[j].nodeType === Node.ELEMENT_NODE) {
-                        hasElementChanges = true;
-                        break;
-                    }
-                }
-                if (hasElementChanges) break;
-            }
-            if (!hasElementChanges) return;
+                const m = mutations[i];
+                if (m.target && isOwnExtensionNode(m.target)) continue;
 
-            if (isGenerating) {
-                // During active generation, throttle executions to at most once every 1000ms
-                const now = Date.now();
-                if (now - lastRunTime >= 1000) {
-                    lastRunTime = now;
-                    runEnhancements(false);
-                    pendingRun = false;
-                } else if (!pendingRun) {
-                    pendingRun = true;
-                    if (mainObserverTimer) clearTimeout(mainObserverTimer);
-                    mainObserverTimer = setTimeout(() => {
-                        lastRunTime = Date.now();
-                        runEnhancements(false);
-                        pendingRun = false;
-                    }, 1000 - (now - lastRunTime));
+                const added = m.addedNodes;
+                for (let j = 0; j < added.length; j++) {
+                    const n = added[j];
+                    if (n.nodeType === Node.ELEMENT_NODE && !isOwnExtensionNode(n)) {
+                        hasExternalElementChange = true;
+                        if (!touchedTables && nodeTouchesTableOrTurn(n)) touchedTables = true;
+                    }
                 }
-            } else {
-                // When stable (idle), debounce to run exactly 300ms after the last mutation
-                if (mainObserverTimer) clearTimeout(mainObserverTimer);
+                const removed = m.removedNodes;
+                for (let j = 0; j < removed.length; j++) {
+                    const n = removed[j];
+                    if (n.nodeType === Node.ELEMENT_NODE && !isOwnExtensionNode(n)) {
+                        hasExternalElementChange = true;
+                        if (!touchedTables && nodeTouchesTableOrTurn(n)) touchedTables = true;
+                    }
+                }
+                if (hasExternalElementChange && touchedTables) break;
+            }
+
+            if (!hasExternalElementChange) return;
+            if (touchedTables) pendingTableChange = true;
+
+            const now = Date.now();
+            if (now - lastRunTime >= 800 && wasGenerating) {
+                lastRunTime = now;
+                const doTables = pendingTableChange;
+                pendingTableChange = false;
                 pendingRun = false;
+                runEnhancements(false, true, doTables);
+            } else if (!pendingRun) {
+                pendingRun = true;
+                if (mainObserverTimer) clearTimeout(mainObserverTimer);
+                const delay = wasGenerating ? Math.max(250, 800 - (now - lastRunTime)) : 300;
                 mainObserverTimer = setTimeout(() => {
                     lastRunTime = Date.now();
-                    runEnhancements(true);
-                }, 300);
+                    const doTables = pendingTableChange;
+                    pendingTableChange = false;
+                    pendingRun = false;
+                    runEnhancements(!wasGenerating, wasGenerating, doTables);
+                }, delay);
             }
         });
         observer.observe(document.body, { childList: true, subtree: true });
@@ -1718,7 +2670,8 @@
             addExportChatButton();
             handleNotifyFeature();
             initializeRtlFeatures();
-            enhanceTables(true);
+            initTableWidthObserver();
+            enhanceTables(true, false);
             applyTheme();
         }, 1000);
     });

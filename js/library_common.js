@@ -21,7 +21,11 @@
         minimize: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg>`,
         eye: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>`,
         eyeOff: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line></svg>`,
-        flip: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>`
+        flip: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"></polyline><path d="M3 11V9a4 4 0 0 1 4-4h14"></path><polyline points="7 23 3 19 7 15"></polyline><path d="M21 13v2a4 4 0 0 1-4 4H3"></path></svg>`,
+        table: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><line x1="3" y1="9" x2="21" y2="9"></line><line x1="3" y1="15" x2="21" y2="15"></line><line x1="12" y1="3" x2="12" y2="21"></line></svg>`,
+        sliders: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>`,
+        chevronRight: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>`,
+        chevronLeft: `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>`
     };
 
     GPL.locales = {
@@ -121,12 +125,57 @@
             manualChatTitle: "چت وارد شده دستی",
             showLeaveMessageTitle: "جلوگیری از بسته شدن اتفاقی تب",
             customFontTitle: "فونت دلخواه (سراسری)",
-            customFontPlaceholder: "مثلا iransans (اگر خالی باشد، وزیرمتن لود می‌شود)",
+            customFontPlaceholder: "مثلا iransans (اگر خالی باشد، فونت صفحه دستکاری نمی‌شود)",
             devSignature: "طراحی شده با 💚 توسط <strong>شایان فرهنگ پژوه</strong>",
             devWebsiteUrl: "https://shayanfp.ir",
             showOriginalTable: "نمایش جدول اصلی",
             hideOriginalTable: "مخفی کردن جدول اصلی",
-            flipTableDirection: "تغییر جهت جدول (راست/چپ)"
+            flipTableDirection: "تغییر جهت جدول (راست/چپ)",
+            toggleTablesOnTooltip: "جداول سفارشی فعال است (کلیک برای بازگشت به حالت عادی)",
+            toggleTablesOffTooltip: "جداول در حالت عادی جمینای (کلیک برای فعال‌سازی جداول سفارشی)",
+            exportOptionsTooltip: "تنظیمات و محدوده خروجی",
+            exportOptionsTitle: "محدوده و روش خروجی",
+            exportScopeAll: "کل چت",
+            exportScopeLastN: "آخرین N پیام",
+            exportScopeAiOnly: "فقط پاسخ‌های AI",
+            exportScopeUserOnly: "فقط پرامپت‌های من",
+            exportLastNLabel: "تعداد آخرین پیام‌ها:",
+            exportSafeModeLabel: "حالت امن (کندتر، با مکث بیشتر)",
+            exportModeBridge: "اتصال مستقیم فعال (بدون دستکاری کلیپ‌بورد)",
+            exportModeFallback: "حالت سازگار (رفرش تب برای حالت پرسرعت)",
+            startExportBtn: "شروع خروجی",
+            collapseBarTooltip: "جمع کردن نوار ابزار",
+            expandBarTooltip: "باز کردن ابزارهای Gemini",
+            waitingGeminiSlow: "جمینای هنوز در حال آماده‌سازی متن پیام {index} است...",
+            confirmTitle: "تأیید عملیات",
+            confirmOk: "تأیید",
+            confirmCancel: "انصراف",
+            updateExistingChatOption: "به‌روزرسانی نسخه قبلی همین چت در کتابخانه",
+            exportProgressCount: "{current} از {total}",
+            exportElapsed: "{sec} ثانیه",
+            exportSelectedCount: "{selected} از {total} پیام انتخاب شده",
+            exportScopeBadgeAi: "AI",
+            exportScopeBadgeUser: "من",
+            exportAllChats: "خروجی همه چت‌ها (.md)",
+            exportAllChatsShort: "خروجی (.md)",
+            manageChatData: "مدیریت داده‌های چت‌ها",
+            exportAllChatsMd: "خروجی گرفتن از تمام چت‌ها (.md)",
+            exportChatsModalTitle: "خروجی چت‌ها به صورت Markdown",
+            exportChatsModalDesc: "شما در حال گرفتن خروجی از {count} چت ذخیره شده هستید. نحوه ذخیره را انتخاب کنید:",
+            exportMethodFolder: "📁 ذخیره در یک پوشه دلخواه سیستم",
+            exportMethodFolderDesc: "انتخاب پوشه در کامپیوتر و ذخیره مستقیم تمام چت‌ها به صورت فایل‌های مجزای .md",
+            exportMethodZip: "📦 دانلود یکجای فایل فشرده (ZIP)",
+            exportMethodZipDesc: "دانلود یک فایل زیپ حاوی تمام فایل‌های .md چت‌ها",
+            exportJsonBackup: "پشتیبان‌گیری (JSON)",
+            importJsonBackup: "بازیابی (JSON)",
+            confirmImportChats: "شما در حال وارد کردن {count} چت هستید. ادامه می‌دهید؟",
+            importChatsSuccess: "{count} چت جدید با موفقیت وارد شد.",
+            exportChatsSuccessFolder: "{count} فایل Markdown با موفقیت در پوشه انتخاب‌شده ذخیره شدند.",
+            exportChatsSuccessZip: "فایل فشرده حاوی {count} فایل .md با موفقیت ایجاد و دانلود شد.",
+            noChatsToExport: "هیچ چتی ذخیره نشده است.",
+            savingFilesProgress: "در حال ذخیره فایل‌ها... ({current} از {total})",
+            downloadChat: "دانلود فایل Markdown این چت",
+            folderPickerNotSupported: "قابلیت انتخاب مستقیم پوشه در این محیط مرورگر پشتیبانی نمی‌شود. فایل‌ها به صورت فایل فشرده ZIP دانلود می‌شوند."
         },
         en: {
             geminiTools: "Gemini Tools",
@@ -224,12 +273,57 @@
             manualChatTitle: "Manually Imported Chat",
             showLeaveMessageTitle: "Prevent accidental tab closure",
             customFontTitle: "Custom Font (Global)",
-            customFontPlaceholder: "e.g., iransans (loads Vazirmatn if empty)",
+            customFontPlaceholder: "e.g., iransans (leave empty to keep page font)",
             devSignature: "Designed with 💚 by <strong>Shayan Farhang Pazhooh</strong>",
             devWebsiteUrl: "https://shayanfp.ir/en",
             showOriginalTable: "Show Original Table",
             hideOriginalTable: "Hide Original Table",
-            flipTableDirection: "Flip Table Direction"
+            flipTableDirection: "Flip Table Direction",
+            toggleTablesOnTooltip: "Custom tables enabled (click for original Gemini tables)",
+            toggleTablesOffTooltip: "Original Gemini tables (click to enable custom tables)",
+            exportOptionsTooltip: "Export options & range",
+            exportOptionsTitle: "Export Scope & Mode",
+            exportScopeAll: "Full chat",
+            exportScopeLastN: "Last N messages",
+            exportScopeAiOnly: "AI responses only",
+            exportScopeUserOnly: "My prompts only",
+            exportLastNLabel: "Last messages count:",
+            exportSafeModeLabel: "Safe mode (slower, extra pacing)",
+            exportModeBridge: "Direct bridge active (clipboard untouched)",
+            exportModeFallback: "Compatibility mode (refresh tab for fast mode)",
+            startExportBtn: "Start Export",
+            collapseBarTooltip: "Collapse toolbar",
+            expandBarTooltip: "Expand Gemini Tools",
+            waitingGeminiSlow: "Gemini is still preparing message {index}...",
+            confirmTitle: "Confirm Action",
+            confirmOk: "Confirm",
+            confirmCancel: "Cancel",
+            updateExistingChatOption: "Update existing copy of this chat in library",
+            exportProgressCount: "{current} / {total}",
+            exportElapsed: "{sec}s",
+            exportSelectedCount: "{selected} of {total} messages selected",
+            exportScopeBadgeAi: "AI",
+            exportScopeBadgeUser: "Me",
+            exportAllChats: "Export All Chats (.md)",
+            exportAllChatsShort: "Export (.md)",
+            manageChatData: "Chat Data Management",
+            exportAllChatsMd: "Export All Chats (.md)",
+            exportChatsModalTitle: "Export Chats as Markdown",
+            exportChatsModalDesc: "You are exporting {count} saved chats. Choose how you want to save them:",
+            exportMethodFolder: "📁 Save to a Local Folder",
+            exportMethodFolderDesc: "Pick a folder on your computer and save all chats directly as separate .md files",
+            exportMethodZip: "📦 Download as ZIP Archive",
+            exportMethodZipDesc: "Download a single .zip archive containing all chat .md files",
+            exportJsonBackup: "Backup (JSON)",
+            importJsonBackup: "Restore (JSON)",
+            confirmImportChats: "You are importing {count} chats. Do you want to continue?",
+            importChatsSuccess: "{count} new chats imported successfully.",
+            exportChatsSuccessFolder: "Successfully saved {count} Markdown files to the selected folder.",
+            exportChatsSuccessZip: "ZIP archive containing {count} .md files generated and downloaded.",
+            noChatsToExport: "No chats saved yet.",
+            savingFilesProgress: "Saving files... ({current} of {total})",
+            downloadChat: "Download Markdown for this chat",
+            folderPickerNotSupported: "Direct folder selection is not supported in this browser environment. Downloading as a ZIP archive instead."
         }
     };
 
@@ -255,6 +349,148 @@
         const p = document.createElement("p");
         p.textContent = str;
         return p.innerHTML;
+    };
+
+    // Custom non-blocking Toast notification (extension-scoped, does not touch window.alert)
+    GPL.toast = function(message, type = 'info', duration = 3800) {
+        let stack = document.getElementById('gpl-toast-stack');
+        if (!stack) {
+            stack = document.createElement('div');
+            stack.id = 'gpl-toast-stack';
+            stack.className = 'gpl-toast-stack';
+            document.body.appendChild(stack);
+        }
+        if (GPL.currentLang === 'en') {
+            stack.classList.add('gpl-lang-en');
+        } else {
+            stack.classList.remove('gpl-lang-en');
+        }
+
+        const iconMap = {
+            success: '✓',
+            error: '✕',
+            warning: '⚠',
+            info: 'ℹ'
+        };
+
+        const toast = document.createElement('div');
+        toast.className = `gpl-toast gpl-toast-${type}`;
+        toast.setAttribute('role', 'status');
+
+        const iconEl = document.createElement('span');
+        iconEl.className = 'gpl-toast-icon';
+        iconEl.textContent = iconMap[type] || iconMap.info;
+
+        const textEl = document.createElement('span');
+        textEl.className = 'gpl-toast-text';
+        textEl.textContent = String(message ?? '');
+
+        const closeBtn = document.createElement('button');
+        closeBtn.type = 'button';
+        closeBtn.className = 'gpl-toast-close';
+        closeBtn.textContent = '×';
+
+        const dismiss = () => {
+            if (toast._dismissed) return;
+            toast._dismissed = true;
+            toast.classList.remove('gpl-show');
+            setTimeout(() => toast.remove(), 240);
+        };
+        closeBtn.onclick = dismiss;
+
+        toast.appendChild(iconEl);
+        toast.appendChild(textEl);
+        toast.appendChild(closeBtn);
+        stack.appendChild(toast);
+
+        requestAnimationFrame(() => toast.classList.add('gpl-show'));
+
+        if (duration > 0) {
+            setTimeout(dismiss, duration);
+        }
+        return dismiss;
+    };
+
+    // Custom Promise-based Confirm dialog (extension-scoped, does not touch window.confirm)
+    GPL.confirm = function(message, options = {}) {
+        return new Promise((resolve) => {
+            const existing = document.getElementById('gpl-confirm-overlay');
+            if (existing) existing.remove();
+
+            const overlay = document.createElement('div');
+            overlay.id = 'gpl-confirm-overlay';
+            overlay.className = 'gpl-confirm-overlay' + (GPL.currentLang === 'en' ? ' gpl-lang-en' : '');
+
+            const card = document.createElement('div');
+            card.className = 'gpl-confirm-card';
+            card.setAttribute('role', 'dialog');
+            card.setAttribute('aria-modal', 'true');
+
+            const title = document.createElement('h3');
+            title.className = 'gpl-confirm-title';
+            title.textContent = options.title || GPL.t('confirmTitle');
+
+            const desc = document.createElement('p');
+            desc.className = 'gpl-confirm-desc';
+            desc.textContent = String(message ?? '');
+
+            const actions = document.createElement('div');
+            actions.className = 'gpl-confirm-actions';
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'gpl-btn gpl-btn-secondary';
+            cancelBtn.textContent = options.cancelText || GPL.t('confirmCancel');
+
+            const okBtn = document.createElement('button');
+            okBtn.type = 'button';
+            okBtn.className = 'gpl-btn ' + (options.danger ? 'gpl-btn-danger' : 'gpl-btn-primary');
+            okBtn.textContent = options.confirmText || GPL.t('confirmOk');
+
+            actions.appendChild(okBtn);
+            actions.appendChild(cancelBtn);
+            card.appendChild(title);
+            card.appendChild(desc);
+            card.appendChild(actions);
+            overlay.appendChild(card);
+            document.body.appendChild(overlay);
+
+            let resolved = false;
+            const cleanup = (result) => {
+                if (resolved) return;
+                resolved = true;
+                document.removeEventListener('keydown', onKeyDown, true);
+                overlay.classList.remove('gpl-show');
+                setTimeout(() => {
+                    overlay.remove();
+                    resolve(result);
+                }, 180);
+            };
+
+            const onKeyDown = (e) => {
+                if (e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cleanup(false);
+                } else if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    cleanup(true);
+                }
+            };
+
+            okBtn.onclick = () => cleanup(true);
+            cancelBtn.onclick = () => cleanup(false);
+            overlay.onclick = (e) => {
+                if (e.target === overlay) cleanup(false);
+            };
+            document.addEventListener('keydown', onKeyDown, true);
+
+            requestAnimationFrame(() => {
+                overlay.classList.add('gpl-show');
+                okBtn.focus();
+            });
+        });
     };
 
     // Private Module-Level State
@@ -332,9 +568,14 @@
                 <div id="gpl-tab-chats" class="gpl-tab-content" style="display: none;">
                     <div class="gpl-chats-layout">
                         <div class="gpl-chats-sidebar">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+                            <div class="gpl-chats-sidebar-header">
                                 <h2 data-gpl-t="savedChatsTitle">${GPL.t('savedChatsTitle')}</h2>
-                                <button id="gpl-add-chat-btn" class="gpl-btn gpl-btn-primary" data-gpl-t="addManually" style="padding: 5px 10px; font-size: 12px;">${GPL.t('addManually')}</button>
+                                <div class="gpl-chats-sidebar-actions">
+                                    <button id="gpl-export-all-chats-btn" class="gpl-btn gpl-btn-secondary" data-gpl-t-title="exportAllChats" title="${GPL.t('exportAllChats')}">
+                                        ${GPL.icons.export} <span data-gpl-t="exportAllChatsShort">${GPL.t('exportAllChatsShort')}</span>
+                                    </button>
+                                    <button id="gpl-add-chat-btn" class="gpl-btn gpl-btn-primary" data-gpl-t="addManuallyShort" title="${GPL.t('addManually')}">${GPL.t('addManuallyShort')}</button>
+                                </div>
                             </div>
                             <div id="gpl-chat-list"></div>
                         </div>
@@ -435,8 +676,45 @@
                             <input type="file" id="gpl-import-file-input" style="display: none;" accept="application/json,.json">
                         </div>
                     </div>
+                    <div class="gpl-import-export-section">
+                        <h2 data-gpl-t="manageChatData">${GPL.t('manageChatData')}</h2>
+                        <div class="gpl-import-export-buttons" style="flex-wrap: wrap;">
+                            <button id="gpl-export-chats-md-btn" class="gpl-btn gpl-btn-primary" style="flex-basis: 100%; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-weight: bold;">
+                                ${GPL.icons.markdown} <span data-gpl-t="exportAllChatsMd">${GPL.t('exportAllChatsMd')}</span>
+                            </button>
+                            <button id="gpl-import-chats-json-btn" class="gpl-btn gpl-btn-secondary" style="flex: 1;">${GPL.icons.import} <span data-gpl-t="importJsonBackup">${GPL.t('importJsonBackup')}</span></button>
+                            <button id="gpl-export-chats-json-btn" class="gpl-btn gpl-btn-secondary" style="flex: 1;">${GPL.icons.export} <span data-gpl-t="exportJsonBackup">${GPL.t('exportJsonBackup')}</span></button>
+                            <input type="file" id="gpl-import-chats-file-input" style="display: none;" accept="application/json,.json">
+                        </div>
+                    </div>
                 </div>
             </main>
+            <div id="gpl-export-chats-modal" class="gpl-md-modal" style="display: none;">
+                <div class="gpl-md-modal-content" style="max-width: 480px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; border-bottom: 1px solid var(--gpl-border-color); padding-bottom: 10px;">
+                        <h3 id="gpl-export-chats-modal-title" data-gpl-t="exportChatsModalTitle" style="margin: 0; font-size: 1.1em;">${GPL.t('exportChatsModalTitle')}</h3>
+                        <button id="gpl-close-export-chats-modal-btn" style="background: none; border: none; color: var(--gpl-secondary-text-color); cursor: pointer; font-size: 1.1em;">✖</button>
+                    </div>
+                    <p id="gpl-export-chats-modal-desc" style="color: var(--gpl-secondary-text-color); font-size: 13px; margin: 0 0 16px 0; line-height: 1.6;"></p>
+                    
+                    <div style="display: flex; flex-direction: column; gap: 10px; margin-bottom: 16px;">
+                        <button id="gpl-export-method-folder-btn" class="gpl-export-method-card">
+                            <div class="gpl-export-method-title" data-gpl-t="exportMethodFolder">${GPL.t('exportMethodFolder')}</div>
+                            <div class="gpl-export-method-desc" data-gpl-t="exportMethodFolderDesc">${GPL.t('exportMethodFolderDesc')}</div>
+                        </button>
+                        <button id="gpl-export-method-zip-btn" class="gpl-export-method-card">
+                            <div class="gpl-export-method-title" data-gpl-t="exportMethodZip">${GPL.t('exportMethodZip')}</div>
+                            <div class="gpl-export-method-desc" data-gpl-t="exportMethodZipDesc">${GPL.t('exportMethodZipDesc')}</div>
+                        </button>
+                    </div>
+
+                    <div id="gpl-export-progress" style="display: none; margin-bottom: 15px; font-size: 13px; color: var(--gpl-primary-color); text-align: center; font-weight: bold;"></div>
+
+                    <div style="display: flex; justify-content: flex-end;">
+                        <button id="gpl-cancel-export-btn" class="gpl-btn gpl-btn-secondary" data-gpl-t="cancel" style="flex-grow: 0; min-width: 80px;">${GPL.t('cancel')}</button>
+                    </div>
+                </div>
+            </div>
             <div class="gpl-developer-signature" style="margin-top: 20px; padding: 15px; text-align: center; border-top: 1px solid var(--gpl-border-color); font-size: 13px; color: var(--gpl-secondary-text-color);">
                 <span id="gpl-dev-signature-text" data-gpl-t-html="devSignature">${GPL.t('devSignature')}</span>
                 <div style="display: flex; justify-content: center; gap: 15px; margin-top: 10px;">
@@ -549,7 +827,7 @@
         if (exportBtn) {
             exportBtn.addEventListener('click', () => {
                 if (prompts.length === 0) {
-                    alert(GPL.t('libraryEmpty'));
+                    GPL.toast(GPL.t('libraryEmpty'), 'info');
                     return;
                 }
                 const blob = new Blob([JSON.stringify(prompts, null, 2)], { type: 'application/json;charset=utf-8' });
@@ -572,13 +850,13 @@
                 const file = event.target.files[0];
                 if (!file) return;
                 const reader = new FileReader();
-                reader.onload = (e) => {
+                reader.onload = async (e) => {
                     try {
                         const importedPrompts = JSON.parse(e.target.result);
                         if (!Array.isArray(importedPrompts) || !importedPrompts.every(p => p.title && p.text)) {
                             throw new Error(GPL.t('invalidFileFormat'));
                         }
-                        if (confirm(GPL.t('confirmImport', { count: importedPrompts.length }))) {
+                        if (await GPL.confirm(GPL.t('confirmImport', { count: importedPrompts.length }))) {
                             const existingTexts = new Set(prompts.map(p => p.text));
                             const newPrompts = importedPrompts
                                 .filter(p => !existingTexts.has(p.text))
@@ -587,10 +865,114 @@
                             savePrompts();
                             resetForm();
                             renderPrompts();
-                            alert(GPL.t('importSuccess', { count: newPrompts.length }));
+                            GPL.toast(GPL.t('importSuccess', { count: newPrompts.length }), 'success');
                         }
                     } catch (error) {
-                        alert(GPL.t('errorPrefix') + error.message);
+                        GPL.toast(GPL.t('errorPrefix') + error.message, 'error');
+                    } finally {
+                        event.target.value = '';
+                    }
+                };
+                reader.readAsText(file, 'UTF-8');
+            });
+        }
+
+        // Chat Export / Import setup
+        const exportAllChatsBtn = document.getElementById('gpl-export-all-chats-btn');
+        const exportChatsMdSettingsBtn = document.getElementById('gpl-export-chats-md-btn');
+        const exportChatsJsonBtn = document.getElementById('gpl-export-chats-json-btn');
+        const importChatsJsonBtn = document.getElementById('gpl-import-chats-json-btn');
+        const importChatsFileInput = document.getElementById('gpl-import-chats-file-input');
+        const closeExportChatsModalBtn = document.getElementById('gpl-close-export-chats-modal-btn');
+        const cancelExportBtn = document.getElementById('gpl-cancel-export-btn');
+        const exportMethodFolderBtn = document.getElementById('gpl-export-method-folder-btn');
+        const exportMethodZipBtn = document.getElementById('gpl-export-method-zip-btn');
+        const exportChatsModal = document.getElementById('gpl-export-chats-modal');
+
+        if (exportAllChatsBtn) {
+            exportAllChatsBtn.addEventListener('click', () => {
+                ensureChatsLoaded(() => openExportChatsModal());
+            });
+        }
+
+        if (exportChatsMdSettingsBtn) {
+            exportChatsMdSettingsBtn.addEventListener('click', () => {
+                ensureChatsLoaded(() => openExportChatsModal());
+            });
+        }
+
+        if (closeExportChatsModalBtn) {
+            closeExportChatsModalBtn.addEventListener('click', closeExportChatsModal);
+        }
+
+        if (cancelExportBtn) {
+            cancelExportBtn.addEventListener('click', closeExportChatsModal);
+        }
+
+        if (exportChatsModal) {
+            exportChatsModal.addEventListener('click', (e) => {
+                if (e.target === exportChatsModal) closeExportChatsModal();
+            });
+        }
+
+        if (exportMethodFolderBtn) {
+            exportMethodFolderBtn.addEventListener('click', () => {
+                ensureChatsLoaded(() => handleExportToFolder());
+            });
+        }
+
+        if (exportMethodZipBtn) {
+            exportMethodZipBtn.addEventListener('click', () => {
+                ensureChatsLoaded(() => handleExportToZip());
+            });
+        }
+
+        if (exportChatsJsonBtn) {
+            exportChatsJsonBtn.addEventListener('click', () => {
+                ensureChatsLoaded((chats) => {
+                    if (chats.length === 0) {
+                        GPL.toast(GPL.t('noChatsToExport'), 'info');
+                        return;
+                    }
+                    const blob = new Blob([JSON.stringify(chats, null, 2)], { type: 'application/json;charset=utf-8' });
+                    const dateStr = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+                    downloadBlob(blob, `gemini-pro-tools-chats-backup-${dateStr}.json`);
+                });
+            });
+        }
+
+        if (importChatsJsonBtn && importChatsFileInput) {
+            importChatsJsonBtn.addEventListener('click', () => importChatsFileInput.click());
+            importChatsFileInput.addEventListener('change', (event) => {
+                const file = event.target.files[0];
+                if (!file) return;
+                const reader = new FileReader();
+                reader.onload = async (e) => {
+                    try {
+                        const importedChats = JSON.parse(e.target.result);
+                        if (!Array.isArray(importedChats) || !importedChats.every(c => c && c.content)) {
+                            throw new Error(GPL.t('invalidFileFormat'));
+                        }
+                        if (await GPL.confirm(GPL.t('confirmImportChats', { count: importedChats.length }))) {
+                            ensureChatsLoaded((chats) => {
+                                const existingContents = new Set(chats.map(c => c.content));
+                                const newChats = importedChats
+                                    .filter(c => !existingContents.has(c.content))
+                                    .map((c, i) => ({
+                                        id: Date.now() + i,
+                                        title: c.title || GPL.t('manualChatTitle'),
+                                        date: c.date || new Date().toISOString(),
+                                        content: c.content
+                                    }));
+                                savedChats = [...chats, ...newChats];
+                                chrome.storage.local.set({ gpl_markdown_chats: savedChats }, () => {
+                                    loadAndRenderChats();
+                                    GPL.toast(GPL.t('importChatsSuccess', { count: newChats.length }), 'success');
+                                });
+                            });
+                        }
+                    } catch (error) {
+                        GPL.toast(GPL.t('errorPrefix') + error.message, 'error');
                     } finally {
                         event.target.value = '';
                     }
@@ -704,15 +1086,44 @@
             });
         }
 
+        const insertTextIntoEditor = (text) => {
+            const editor = document.querySelector('.ql-editor') ||
+                document.querySelector('[data-testid="prompt-input"]') ||
+                document.querySelector('form [role="textbox"][contenteditable="true"]');
+            if (!editor) return false;
+
+            editor.focus();
+            if (editor.classList.contains('ql-editor')) {
+                editor.innerHTML = `<p>${GPL.escapeHTML(text).replace(/\n/g, '</p><p>')}</p>`;
+                editor.dispatchEvent(new Event('input', { bubbles: true }));
+                return true;
+            }
+
+            // New Gemini UI (React/contenteditable): execCommand preserves framework state
+            try {
+                const selection = window.getSelection();
+                const range = document.createRange();
+                range.selectNodeContents(editor);
+                selection.removeAllRanges();
+                selection.addRange(range);
+                const inserted = document.execCommand('insertText', false, text);
+                if (inserted) {
+                    editor.dispatchEvent(new Event('input', { bubbles: true }));
+                    return true;
+                }
+            } catch (err) {}
+
+            // Fallback
+            editor.innerHTML = `<p>${GPL.escapeHTML(text).replace(/\n/g, '</p><p>')}</p>`;
+            editor.dispatchEvent(new InputEvent('input', { bubbles: true, data: text }));
+            return true;
+        };
+
         const continueBtn = document.getElementById('gpl-continue-chat-btn');
         if (continueBtn) {
             continueBtn.addEventListener('click', () => {
                 if (isExtensionPopup) {
-                    const editor = document.querySelector('.ql-editor');
-                    if (editor) {
-                        editor.innerHTML = `<p>${GPL.escapeHTML(currentLoadedChatContent).replace(/\n/g, '</p><p>')}</p>`;
-                        editor.dispatchEvent(new Event('input', { bubbles: true }));
-                    }
+                    insertTextIntoEditor(currentLoadedChatContent);
                     GPL.toggleModal();
                 } else {
                     navigator.clipboard.writeText(currentLoadedChatContent).then(() => {
@@ -747,11 +1158,12 @@
             const prompt = prompts.find(p => p.id === id);
 
             if (target.classList.contains('delete-btn')) {
-                if (confirm(GPL.t('confirmDeletePrompt'))) {
+                GPL.confirm(GPL.t('confirmDeletePrompt'), { danger: true, confirmText: GPL.t('delete') }).then((confirmed) => {
+                    if (!confirmed) return;
                     prompts = prompts.filter(p => p.id !== id);
                     savePrompts();
                     renderPrompts();
-                }
+                });
             } else if (target.classList.contains('edit-btn')) {
                 if (!prompt) return;
                 promptIdInput.value = prompt.id;
@@ -763,11 +1175,7 @@
             } else if (target.classList.contains('use-btn')) {
                 if (!prompt) return;
                 if (isExtensionPopup) {
-                    const editor = document.querySelector('.ql-editor');
-                    if (editor) {
-                        editor.innerHTML = `<p>${GPL.escapeHTML(prompt.text).replace(/\n/g, '</p><p>')}</p>`;
-                        editor.dispatchEvent(new Event('input', { bubbles: true }));
-                    }
+                    insertTextIntoEditor(prompt.text);
                     GPL.toggleModal();
                 } else {
                     navigator.clipboard.writeText(prompt.text).then(() => {
@@ -948,6 +1356,293 @@
         });
     }
 
+    // --- Chat Export & Backup Helpers ---
+    function ensureChatsLoaded(callback) {
+        chrome.storage.local.get({ gpl_markdown_chats: [] }, (data) => {
+            savedChats = (data.gpl_markdown_chats || []).sort((a, b) => b.id - a.id);
+            if (callback) callback(savedChats);
+        });
+    }
+
+    function makeCrcTable() {
+        let c;
+        const crcTable = [];
+        for (let n = 0; n < 256; n++) {
+            c = n;
+            for (let k = 0; k < 8; k++) {
+                c = ((c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1));
+            }
+            crcTable[n] = c;
+        }
+        return crcTable;
+    }
+    const crcTable = makeCrcTable();
+    function crc32(buf) {
+        let crc = 0 ^ (-1);
+        for (let i = 0; i < buf.length; i++) {
+            crc = (crc >>> 8) ^ crcTable[(crc ^ buf[i]) & 0xFF];
+        }
+        return (crc ^ (-1)) >>> 0;
+    }
+
+    function createZipBlob(files) {
+        const encoder = new TextEncoder();
+        const fileEntries = [];
+        let offset = 0;
+
+        const now = new Date();
+        const dosTime = (now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1);
+        const dosDate = ((now.getFullYear() - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate();
+
+        for (const f of files) {
+            const nameBytes = encoder.encode(f.name);
+            const dataBytes = typeof f.content === 'string' ? encoder.encode(f.content) : f.content;
+            const crc = crc32(dataBytes);
+            const size = dataBytes.length;
+
+            const localHeader = new Uint8Array(30 + nameBytes.length);
+            const v = new DataView(localHeader.buffer);
+            v.setUint32(0, 0x04034b50, true);
+            v.setUint16(4, 20, true);
+            v.setUint16(6, 0x0800, true); // UTF-8 filename flag
+            v.setUint16(8, 0, true); // Compression: Store
+            v.setUint16(10, dosTime, true);
+            v.setUint16(12, dosDate, true);
+            v.setUint32(14, crc, true);
+            v.setUint32(18, size, true);
+            v.setUint32(22, size, true);
+            v.setUint16(26, nameBytes.length, true);
+            v.setUint16(28, 0, true);
+            localHeader.set(nameBytes, 30);
+
+            fileEntries.push({
+                nameBytes,
+                dataBytes,
+                crc,
+                size,
+                offset,
+                localHeader,
+                dosTime,
+                dosDate
+            });
+
+            offset += localHeader.length + size;
+        }
+
+        const cdEntries = [];
+        let cdSize = 0;
+        for (const fe of fileEntries) {
+            const cdHeader = new Uint8Array(46 + fe.nameBytes.length);
+            const v = new DataView(cdHeader.buffer);
+            v.setUint32(0, 0x02014b50, true);
+            v.setUint16(4, 20, true);
+            v.setUint16(6, 20, true);
+            v.setUint16(8, 0x0800, true);
+            v.setUint16(10, 0, true);
+            v.setUint16(12, fe.dosTime, true);
+            v.setUint16(14, fe.dosDate, true);
+            v.setUint32(16, fe.crc, true);
+            v.setUint32(20, fe.size, true);
+            v.setUint32(24, fe.size, true);
+            v.setUint16(28, fe.nameBytes.length, true);
+            v.setUint16(30, 0, true);
+            v.setUint16(32, 0, true);
+            v.setUint16(34, 0, true);
+            v.setUint16(36, 0, true);
+            v.setUint32(38, 0, true);
+            v.setUint32(42, fe.offset, true);
+            cdHeader.set(fe.nameBytes, 46);
+
+            cdEntries.push(cdHeader);
+            cdSize += cdHeader.length;
+        }
+
+        const eocd = new Uint8Array(22);
+        const v = new DataView(eocd.buffer);
+        v.setUint32(0, 0x06054b50, true);
+        v.setUint16(4, 0, true);
+        v.setUint16(6, 0, true);
+        v.setUint16(8, fileEntries.length, true);
+        v.setUint16(10, fileEntries.length, true);
+        v.setUint32(12, cdSize, true);
+        v.setUint32(16, offset, true);
+        v.setUint16(20, 0, true);
+
+        const parts = [];
+        for (const fe of fileEntries) {
+            parts.push(fe.localHeader);
+            parts.push(fe.dataBytes);
+        }
+        for (const cd of cdEntries) {
+            parts.push(cd);
+        }
+        parts.push(eocd);
+
+        return new Blob(parts, { type: 'application/zip' });
+    }
+
+    function downloadBlob(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function getSafeChatFileName(chat, index) {
+        let title = (chat.title || '').trim();
+        if (!title) {
+            const match = (chat.content || '').match(/# 📝 عنوان چت:\s*(.*)/) || (chat.content || '').match(/# 📝 Chat Title:\s*(.*)/);
+            if (match && match[1]) title = match[1].trim();
+        }
+        if (!title) title = `chat-${index + 1}`;
+        // Remove Windows forbidden characters and control characters
+        let safeTitle = title.replace(/[\\/:*?"<>|\r\n\t\x00-\x1f]/g, '_').trim();
+        // Remove trailing dots and spaces (prohibited by Windows filesystems)
+        safeTitle = safeTitle.replace(/[\s.]+$/, '');
+        // Prevent Windows reserved device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9)
+        if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(safeTitle)) {
+            safeTitle = `_${safeTitle}`;
+        }
+        if (!safeTitle) safeTitle = `chat-${index + 1}`;
+        if (safeTitle.length > 80) {
+            safeTitle = safeTitle.slice(0, 80).trim().replace(/[\s.]+$/, '');
+        }
+
+        let dateStr = '';
+        if (chat.date) {
+            const d = new Date(chat.date);
+            if (!isNaN(d)) {
+                dateStr = d.toISOString().slice(0, 10);
+            }
+        }
+        return dateStr ? `${safeTitle} - ${dateStr}.md` : `${safeTitle}.md`;
+    }
+
+    function getUniqueFileName(fileName, existingNames) {
+        if (!existingNames.has(fileName.toLowerCase())) {
+            existingNames.add(fileName.toLowerCase());
+            return fileName;
+        }
+        const extIndex = fileName.lastIndexOf('.');
+        const base = extIndex !== -1 ? fileName.slice(0, extIndex) : fileName;
+        const ext = extIndex !== -1 ? fileName.slice(extIndex) : '';
+        let counter = 2;
+        while (existingNames.has(`${base} (${counter})${ext}`.toLowerCase())) {
+            counter++;
+        }
+        const unique = `${base} (${counter})${ext}`;
+        existingNames.add(unique.toLowerCase());
+        return unique;
+    }
+
+    function prepareChatFiles() {
+        const existingNames = new Set();
+        return savedChats.map((chat, idx) => {
+            const baseFileName = getSafeChatFileName(chat, idx);
+            const uniqueName = getUniqueFileName(baseFileName, existingNames);
+            return {
+                name: uniqueName,
+                content: chat.content || ''
+            };
+        });
+    }
+
+    function openExportChatsModal() {
+        if (!savedChats || savedChats.length === 0) {
+            GPL.toast(GPL.t('noChatsToExport'), 'info');
+            return;
+        }
+        const descEl = document.getElementById('gpl-export-chats-modal-desc');
+        if (descEl) {
+            descEl.textContent = GPL.t('exportChatsModalDesc', { count: savedChats.length });
+        }
+        const progressEl = document.getElementById('gpl-export-progress');
+        if (progressEl) {
+            progressEl.style.display = 'none';
+            progressEl.textContent = '';
+        }
+        const modal = document.getElementById('gpl-export-chats-modal');
+        if (modal) {
+            modal.style.display = 'flex';
+        }
+    }
+
+    function closeExportChatsModal() {
+        const modal = document.getElementById('gpl-export-chats-modal');
+        if (modal) modal.style.display = 'none';
+    }
+
+    async function handleExportToFolder() {
+        if (!savedChats || savedChats.length === 0) return;
+        
+        if (!('showDirectoryPicker' in window)) {
+            GPL.toast(GPL.t('folderPickerNotSupported'), 'warning', 4500);
+            handleExportToZip();
+            return;
+        }
+
+        let dirHandle;
+        try {
+            dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+        } catch (err) {
+            if (err.name === 'AbortError') {
+                return;
+            }
+            console.warn('showDirectoryPicker error:', err);
+            GPL.toast(GPL.t('errorPrefix') + err.message, 'error');
+            return;
+        }
+
+        const files = prepareChatFiles();
+        const progressEl = document.getElementById('gpl-export-progress');
+        if (progressEl) {
+            progressEl.style.display = 'block';
+        }
+
+        try {
+            for (let i = 0; i < files.length; i++) {
+                if (progressEl) {
+                    progressEl.textContent = GPL.t('savingFilesProgress', { current: i + 1, total: files.length });
+                }
+                const f = files[i];
+                const fileHandle = await dirHandle.getFileHandle(f.name, { create: true });
+                const writable = await fileHandle.createWritable();
+                const blob = new Blob([f.content || ''], { type: 'text/markdown;charset=utf-8' });
+                await writable.write(blob);
+                await writable.close();
+            }
+            
+            closeExportChatsModal();
+            GPL.toast(GPL.t('exportChatsSuccessFolder', { count: files.length }), 'success');
+        } catch (err) {
+            console.error('Error writing files to directory:', err);
+            GPL.toast(GPL.t('errorPrefix') + err.message, 'error');
+        } finally {
+            if (progressEl) {
+                progressEl.style.display = 'none';
+            }
+        }
+    }
+
+    function handleExportToZip() {
+        if (!savedChats || savedChats.length === 0) return;
+        const files = prepareChatFiles();
+        const zipBlob = createZipBlob(files);
+        const dateStr = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
+        downloadBlob(zipBlob, `gemini-chats-markdown-${dateStr}.zip`);
+        closeExportChatsModal();
+    }
+
+    function downloadSingleChatMd(chat) {
+        const fileName = getSafeChatFileName(chat, 0);
+        const blob = new Blob([chat.content || ''], { type: 'text/markdown;charset=utf-8' });
+        downloadBlob(blob, fileName);
+    }
+
     function loadAndRenderChats() {
         chrome.storage.local.get({ gpl_markdown_chats: [] }, (data) => {
             savedChats = data.gpl_markdown_chats.sort((a, b) => b.id - a.id);
@@ -972,6 +1667,7 @@
                     <div class="gpl-chat-list-date">${dateStr}</div>
                 </div>
                 <div class="gpl-prompt-actions" style="margin-right: 10px; margin-left: 10px;">
+                    <button class="gpl-btn-icon download-chat-btn" data-gpl-t-title="downloadChat" title="${GPL.t('downloadChat')}">${GPL.icons.export}</button>
                     <button class="gpl-btn-icon edit-chat-btn" title="${GPL.t('edit')}">${GPL.icons.edit}</button>
                     <button class="gpl-btn-icon delete-chat-btn" title="${GPL.t('delete')}">${GPL.icons.delete}</button>
                 </div>
@@ -980,8 +1676,12 @@
             item.addEventListener('click', (e) => {
                 const targetBtn = e.target.closest('button');
                 if (targetBtn) {
-                    if (targetBtn.classList.contains('delete-chat-btn')) {
-                        if (confirm(GPL.t('confirmDeleteChat'))) {
+                    if (targetBtn.classList.contains('download-chat-btn')) {
+                        downloadSingleChatMd(chat);
+                        return;
+                    } else if (targetBtn.classList.contains('delete-chat-btn')) {
+                        GPL.confirm(GPL.t('confirmDeleteChat'), { danger: true, confirmText: GPL.t('delete') }).then((confirmed) => {
+                            if (!confirmed) return;
                             savedChats = savedChats.filter(c => c.id !== chat.id);
                             chrome.storage.local.set({ gpl_markdown_chats: savedChats }, () => {
                                 renderChatList();
@@ -989,7 +1689,7 @@
                                 chatHeader.style.display = 'none';
                                 document.getElementById('gpl-chat-footer').style.display = 'none';
                             });
-                        }
+                        });
                     } else if (targetBtn.classList.contains('edit-chat-btn')) {
                         const importMdTitle = document.getElementById('gpl-import-md-title');
                         if (importMdTitle) importMdTitle.textContent = GPL.t('editMarkdownTitle');

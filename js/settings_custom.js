@@ -33,9 +33,9 @@
         }
 
         let css = '';
-        const targetSelectorsNormal = `body, p, div, span, *, :root .light-theme:where(.gm2-theme) .gmat-body-1, .gb_ha, .gb_dd, strong, h1, h2, h3, h4, h5, h6, .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6`;
+        const targetSelectorsNormal = `body, button, input, textarea, select, :root .light-theme:where(.gm2-theme) .gmat-body-1, .gb_ha, .gb_dd, strong, h1, h2, h3, h4, h5, h6, .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6`;
         const targetSelectorsImportant = `p, h1, h2, h3, h4, h5, h6, .markdown h1, .markdown h2, .markdown h3, .markdown h4, .markdown h5, .markdown h6, .gds-label-l, .gds-body-m, .markdown table td, .gds-body-s, .gds-emphasized-body-s, .mat-mdc-text-field-wrapper textarea, .gds-body-l`;
-        const codeSelectors = `.markdown code, .markdown code > span.selected`;
+        const codeSelectors = `.markdown code, .markdown code > span.selected, section[data-test-id="model-response"] code, section[data-test-id="model-response"] pre, pre code`;
 
         if (gplCustomFont && gplCustomFont.trim() !== '') {
             const fontName = gplCustomFont.trim();
@@ -46,31 +46,8 @@
                 ${codeSelectors} { font-family: 'Google Sans Mono', monospace !important; }
             `;
         } else {
-            const regularFontUrl = chrome.runtime.getURL('fonts/Vazirmatn-Regular.woff2');
-            const boldFontUrl = chrome.runtime.getURL('fonts/Vazirmatn-Bold.woff2');
-            
-            css += `
-                @font-face {
-                    font-family: 'Vazirmatn';
-                    src: url('${regularFontUrl}') format('woff2');
-                    font-weight: normal;
-                    font-style: normal;
-                    font-display: swap;
-                }
-                @font-face {
-                    font-family: 'Vazirmatn';
-                    src: url('${boldFontUrl}') format('woff2');
-                    font-weight: bold;
-                    font-style: normal;
-                    font-display: swap;
-                }
-            `;
-            document.documentElement.style.setProperty('--gpl-active-font', `'Vazirmatn'`);
-            css += `
-                ${targetSelectorsNormal} { font-family: 'Vazirmatn'; }
-                ${targetSelectorsImportant} { font-family: 'Vazirmatn' !important; }
-                ${codeSelectors} { font-family: 'Google Sans Mono', monospace !important; }
-            `;
+            // Respect the page's default font and any user-installed font extension
+            document.documentElement.style.removeProperty('--gpl-active-font');
         }
 
         css += `
@@ -86,6 +63,10 @@
     const persianRegex = /[ابپتثجچحخدذرزژسشصضطظعغفقکگلمنوهی]/;
 
     function processMarkdownLists() {
+        // New Luminous UI renders native dir="rtl" SVG bullets without .markdown containers
+        if (document.querySelector('declared-route-island-page') && !document.querySelector('.markdown')) {
+            return;
+        }
         const listItems = document.querySelectorAll('.markdown ul > li:not(.gpl-rtl-processed), .markdown ol > li:not(.gpl-rtl-processed)');
         listItems.forEach(li => {
             li.classList.add('gpl-rtl-processed');
@@ -96,14 +77,30 @@
         });
     }
 
+    function nodeMayContainMarkdownList(node) {
+        if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
+        if (node.matches && node.matches('.markdown, li, ul, ol')) {
+            return !!(node.closest && node.closest('.markdown')) || (node.matches('.markdown') || !!node.querySelector('.markdown'));
+        }
+        return !!(node.querySelector && node.querySelector('.markdown ul > li, .markdown ol > li'));
+    }
+
     let domObserverDebounce = null;
     const domObserver = new MutationObserver((mutations) => {
+        // Fast bail-out on Luminous UI when no legacy .markdown exists
+        if (document.querySelector('declared-route-island-page') && !document.querySelector('.markdown')) {
+            return;
+        }
         let shouldProcess = false;
-        for (const mutation of mutations) {
-            if (mutation.addedNodes.length > 0) {
-                shouldProcess = true;
-                break;
+        for (let i = 0; i < mutations.length; i++) {
+            const added = mutations[i].addedNodes;
+            for (let j = 0; j < added.length; j++) {
+                if (nodeMayContainMarkdownList(added[j])) {
+                    shouldProcess = true;
+                    break;
+                }
             }
+            if (shouldProcess) break;
         }
         if (shouldProcess) {
             if (domObserverDebounce) clearTimeout(domObserverDebounce);
