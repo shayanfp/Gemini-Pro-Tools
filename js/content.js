@@ -431,6 +431,7 @@
         popover.innerHTML = `
             <div class="gpl-popover-title">
                 <span data-gpl-pop-title>${GPL.t('exportOptionsTitle')}</span>
+                <button type="button" class="gpl-popover-close-btn" id="gpl-popover-close-btn" title="${GPL.t('closeTooltip')}" aria-label="${GPL.t('closeTooltip')}">×</button>
             </div>
             <div class="gpl-scope-grid">
                 <button type="button" class="gpl-scope-chip" data-scope="all">${GPL.t('exportScopeAll')}</button>
@@ -475,32 +476,234 @@
             return elements;
         };
 
+        const getUserBubbleEl = (userQueryEl) => {
+            if (!userQueryEl) return null;
+            return userQueryEl.querySelector('[data-testid="user-prompt-bubble"]') ||
+                userQueryEl.querySelector('.user-query-bubble-with-background') ||
+                userQueryEl.querySelector('.query-content') ||
+                userQueryEl;
+        };
+
+        const getModelColumnEl = (modelEl) => {
+            if (!modelEl) return null;
+            if (modelEl.tagName.toLowerCase() === 'model-response') {
+                return modelEl.querySelector('.response-container-header') ||
+                    modelEl.querySelector('.markdown-main-panel > p') ||
+                    modelEl.querySelector('.markdown-main-panel > *') ||
+                    null;
+            }
+            return null;
+        };
+
+        const getPreviewScrollerLeft = () => {
+            const scroller = document.querySelector('[data-chat-scrollport], infinite-scroller.chat-history');
+            return scroller ? scroller.getBoundingClientRect().left : 0;
+        };
+
+        let lastBadgeSignature = '';
+        let badgeRecords = [];
+
         const clearPreviewHighlights = () => {
-            document.querySelectorAll('.gpl-export-preview-selected').forEach(el => {
-                el.classList.remove('gpl-export-preview-selected');
+            document.querySelectorAll('.gpl-export-preview-user-bubble').forEach(el => {
+                el.classList.remove('gpl-export-preview-user-bubble');
+            });
+            document.querySelectorAll('.gpl-export-preview-model').forEach(el => {
+                el.classList.remove('gpl-export-preview-model');
+            });
+            document.querySelectorAll('.gpl-export-preview-model-col').forEach(el => {
+                el.classList.remove('gpl-export-preview-model-col');
+                el.style.removeProperty('--gpl-hl-left');
+                el.style.removeProperty('--gpl-hl-right');
+            });
+            document.querySelectorAll('.gpl-msg-badge-rail').forEach(el => el.remove());
+            document.querySelectorAll('.gpl-msg-index-badge').forEach(el => el.remove());
+            document.querySelectorAll('.gpl-msg-badge-anchor').forEach(el => {
+                el.classList.remove('gpl-msg-badge-anchor');
+                el.style.removeProperty('--gpl-badge-left');
+                el.style.removeProperty('--gpl-badge-pad-top');
+            });
+            badgeRecords = [];
+            lastBadgeSignature = '';
+        };
+
+        const applySelectionHighlights = (allEls, selectedSet, modelColMetrics) => {
+            document.querySelectorAll('.gpl-export-preview-user-bubble').forEach(el => {
+                el.classList.remove('gpl-export-preview-user-bubble');
+            });
+            document.querySelectorAll('.gpl-export-preview-model').forEach(el => {
+                el.classList.remove('gpl-export-preview-model');
+            });
+            document.querySelectorAll('.gpl-export-preview-model-col').forEach(el => {
+                el.classList.remove('gpl-export-preview-model-col');
+                el.style.removeProperty('--gpl-hl-left');
+                el.style.removeProperty('--gpl-hl-right');
+            });
+
+            if (exportOptions.scope !== 'all') {
+                allEls.forEach(el => {
+                    if (!selectedSet.has(el)) return;
+                    if (isUserQueryElement(el)) {
+                        const bubble = getUserBubbleEl(el);
+                        if (bubble) bubble.classList.add('gpl-export-preview-user-bubble');
+                    } else if (isModelResponseElement(el)) {
+                        const metrics = modelColMetrics.get(el);
+                        if (metrics) {
+                            el.classList.add('gpl-export-preview-model-col');
+                            el.style.setProperty('--gpl-hl-left', `${Math.max(0, Math.round(metrics.rawLeft - 18))}px`);
+                            el.style.setProperty('--gpl-hl-right', `${Math.max(0, Math.round(metrics.rawRight - 18))}px`);
+                        } else {
+                            el.classList.add('gpl-export-preview-model');
+                        }
+                    }
+                });
+            }
+
+            badgeRecords.forEach(rec => {
+                rec.badge.classList.toggle('gpl-badge-selected', selectedSet.has(rec.el));
             });
         };
 
-        const updatePreviewHighlights = () => {
-            clearPreviewHighlights();
+        const selectLastNFromBadge = (numFromBottom) => {
+            const val = Math.min(500, Math.max(1, parseInt(numFromBottom, 10) || 1));
+            exportOptions.scope = 'last_n';
+            exportOptions.lastN = val;
+            const input = document.getElementById('gpl-export-last-n-input');
+            if (input) {
+                input.value = val;
+                input.classList.remove('gpl-input-pulse');
+                void input.offsetWidth;
+                input.classList.add('gpl-input-pulse');
+            }
+            syncFilterIndicators();
+            updatePreviewHighlights(true);
+            persistExportOptions();
+        };
+
+        const updatePreviewHighlights = (selectionOnly = false) => {
             const isOpen = popover.classList.contains('gpl-show');
             const previewCountEl = document.getElementById('gpl-popover-preview-count');
 
-            if (exportOptions.scope === 'all') {
-                if (previewCountEl) previewCountEl.style.display = 'none';
+            const allEls = getAllMessageElements();
+            const selectedEls = filterMessagesByOptions(allEls, exportOptions);
+            const selectedSet = new Set(selectedEls);
+
+            // Always show live loaded message count (and selected count when filtered)
+            if (previewCountEl) {
+                previewCountEl.style.display = 'block';
+                if (exportOptions.scope === 'all') {
+                    previewCountEl.classList.remove('gpl-is-filtered');
+                    previewCountEl.textContent = GPL.t('exportLoadedCount', { total: allEls.length });
+                } else {
+                    previewCountEl.classList.add('gpl-is-filtered');
+                    previewCountEl.textContent = GPL.t('exportSelectedCount', { selected: selectedEls.length, total: allEls.length });
+                }
+            }
+
+            if (!isOpen) {
+                if (badgeRecords.length) clearPreviewHighlights();
                 return;
             }
 
-            const allEls = getAllMessageElements();
-            const selectedEls = filterMessagesByOptions(allEls, exportOptions);
+            const scrollerLeft = getPreviewScrollerLeft();
 
-            if (previewCountEl) {
-                previewCountEl.style.display = 'block';
-                previewCountEl.textContent = GPL.t('exportSelectedCount', { selected: selectedEls.length, total: allEls.length });
+            // Precompute column metrics for Legacy Angular model-response elements
+            const modelColMetrics = new Map();
+            if (exportOptions.scope !== 'all') {
+                allEls.forEach(el => {
+                    if (!isModelResponseElement(el)) return;
+                    const colEl = getModelColumnEl(el);
+                    if (!colEl) return;
+                    const mrRect = el.getBoundingClientRect();
+                    const colRect = colEl.getBoundingClientRect();
+                    if (mrRect.width > 0 && colRect.width > 0 && mrRect.width - colRect.width > 120) {
+                        const rawLeft = colRect.left - mrRect.left;
+                        const rawRight = mrRect.right - colRect.right;
+                        modelColMetrics.set(el, { mrRect, colRect, rawLeft, rawRight });
+                    }
+                });
             }
 
-            if (isOpen) {
-                selectedEls.forEach(el => el.classList.add('gpl-export-preview-selected'));
+            const firstConnected = allEls.length ? allEls[0].isConnected : false;
+            const structuralSig = `${exportOptions.scope}|${allEls.length}|${firstConnected}|${Math.round(scrollerLeft)}`;
+
+            // Fast in-place update: avoids tearing down clickable badges during scrolling or clicking
+            if (exportOptions.scope === 'last_n' && (selectionOnly || structuralSig === lastBadgeSignature) && badgeRecords.length === allEls.length && badgeRecords.every(r => r.badge.isConnected)) {
+                applySelectionHighlights(allEls, selectedSet, modelColMetrics);
+                return;
+            }
+
+            clearPreviewHighlights();
+            lastBadgeSignature = structuralSig;
+
+            // Show bottom-up sticky clickable index badges (1 = newest/last message) in 'last_n' mode
+            if (exportOptions.scope === 'last_n') {
+                const total = allEls.length;
+                allEls.forEach((el, idx) => {
+                    const numFromBottom = total - idx;
+                    const isUser = isUserQueryElement(el);
+                    const anchor = isUser ? getUserBubbleEl(el) : el;
+                    if (!anchor) return;
+                    const anchorRect = anchor.getBoundingClientRect();
+
+                    let badgeLeftPx = -40;
+                    let padTopPx = isUser ? 20 : 10;
+
+                    if (!isUser) {
+                        const metrics = modelColMetrics.get(el);
+                        if (metrics) {
+                            const colEdge = Math.max(0, metrics.rawLeft - 18);
+                            const badgeEdge = metrics.mrRect.left + colEdge - 40;
+                            if (badgeEdge - scrollerLeft >= 4) {
+                                badgeLeftPx = Math.round(colEdge - 40);
+                            } else {
+                                badgeLeftPx = 8;
+                            }
+                            padTopPx = 18;
+                        } else if (anchorRect.left - scrollerLeft < 44) {
+                            badgeLeftPx = 8;
+                        }
+                    } else if (anchorRect.left - scrollerLeft < 44) {
+                        badgeLeftPx = 8;
+                        padTopPx = 6;
+                    }
+
+                    anchor.classList.add('gpl-msg-badge-anchor');
+                    anchor.style.setProperty('--gpl-badge-left', `${badgeLeftPx}px`);
+                    anchor.style.setProperty('--gpl-badge-pad-top', `${padTopPx}px`);
+
+                    const rail = document.createElement('div');
+                    rail.className = 'gpl-msg-badge-rail';
+                    rail.setAttribute('data-hide-from-message-actions', '');
+                    rail.setAttribute('aria-hidden', 'true');
+
+                    const badge = document.createElement('span');
+                    badge.className = 'gpl-msg-index-badge' + (selectedSet.has(el) ? ' gpl-badge-selected' : '');
+                    badge.textContent = String(numFromBottom);
+                    badge.title = GPL.t('badgeClickHint', { n: numFromBottom });
+                    badge.dataset.gplMsgIndex = String(numFromBottom);
+                    badge.setAttribute('data-hide-from-message-actions', '');
+                    badge.addEventListener('mousedown', (ev) => {
+                        ev.stopPropagation();
+                    });
+                    badge.addEventListener('click', (ev) => {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        selectLastNFromBadge(numFromBottom);
+                    });
+
+                    rail.appendChild(badge);
+                    anchor.appendChild(rail);
+                    badgeRecords.push({ el, badge });
+                });
+            }
+
+            applySelectionHighlights(allEls, selectedSet, modelColMetrics);
+        };
+
+        // Expose live refresh hook so scrolling/new messages update the open popover count & badges automatically
+        window.__gplRefreshExportPreview = () => {
+            if (popover.classList.contains('gpl-show')) {
+                updatePreviewHighlights();
             }
         };
 
@@ -603,6 +806,14 @@
             });
         }
 
+        const closePopoverBtn = popover.querySelector('#gpl-popover-close-btn');
+        if (closePopoverBtn) {
+            closePopoverBtn.onclick = (e) => {
+                e.stopPropagation();
+                closePopover();
+            };
+        }
+
         const popoverStartBtn = popover.querySelector('#gpl-popover-start-export-btn');
         if (popoverStartBtn) {
             popoverStartBtn.onclick = async () => {
@@ -683,10 +894,29 @@
         syncPopoverUI();
         checkClipboardBridge();
 
+        let lastScrollActivityAt = 0;
+        window.addEventListener('scroll', () => { lastScrollActivityAt = Date.now(); }, { passive: true, capture: true });
+
         document.addEventListener('click', (e) => {
-            if (popover.classList.contains('gpl-show') && !popover.contains(e.target) && !optionsBtn.contains(e.target)) {
-                closePopover();
+            if (!popover.classList.contains('gpl-show')) return;
+            const target = e.target;
+            if (popover.contains(target) || optionsBtn.contains(target)) return;
+            // Never close when clicking a message index badge/rail
+            if (target && target.closest && target.closest('.gpl-msg-index-badge, .gpl-msg-badge-rail')) return;
+            // Never close while scrolling or clicking/dragging a scrollbar
+            if (Date.now() - lastScrollActivityAt < 300) return;
+            if (target && target.nodeType === Node.ELEMENT_NODE) {
+                const isScrollerEl = target.matches && target.matches('infinite-scroller, [data-chat-scrollport]');
+                if (isScrollerEl) return;
+                const rect = target.getBoundingClientRect ? target.getBoundingClientRect() : null;
+                if (rect && ((e.clientX >= rect.left + target.clientWidth && target.scrollHeight > target.clientHeight) ||
+                    (e.clientY >= rect.top + target.clientHeight && target.scrollWidth > target.clientWidth))) {
+                    return;
+                }
             }
+            // In 'last_n' mode keep settings open while user browses, scrolls, expands turns, and clicks badges
+            if (exportOptions.scope === 'last_n') return;
+            closePopover();
         });
         document.addEventListener('keydown', (e) => {
             if (e.key === 'Escape' && popover.classList.contains('gpl-show')) {
@@ -1052,23 +1282,99 @@
         const bridgeReady = await checkClipboardBridge();
         const scrollContainer = findRealChatScrollContainer();
         const originalScrollTop = scrollContainer.scrollTop;
-        
-        // Smart older-message loading: only scroll & wait when needed, checking BOTH height and message count
+
+        const countTopMessages = () => {
+            const raw = Array.from(document.querySelectorAll(MESSAGE_SELECTOR));
+            return raw.filter(el => !raw.some(other => other !== el && other.contains(el))).length;
+        };
+
+        const hasTopLoader = () => {
+            const scRect = scrollContainer.getBoundingClientRect();
+            const topLimit = scRect.top + 220;
+            const bottomLimit = scRect.top - 40;
+            const candidates = document.querySelectorAll('[role="progressbar"], mat-spinner, mat-progress-spinner, [data-testid*="loading-spinner"], .loading-history-spinner');
+            for (let i = 0; i < candidates.length; i++) {
+                const el = candidates[i];
+                if (el.closest('.gpl-floating-export-panel, .turn-navigation-deferred-turn')) continue;
+                const r = el.getBoundingClientRect();
+                if (r.width > 0 && r.height > 0 && r.top <= topLimit && r.bottom >= bottomLimit) {
+                    const cs = getComputedStyle(el);
+                    if (cs.display !== 'none' && cs.visibility !== 'hidden' && cs.opacity !== '0') {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        };
+
+        // Load ALL older message batches iteratively until we truly reach the very top (no more growth and no top loader).
+        // Skip scrolling completely in 'last_n' mode so we stay strictly on already-loaded messages.
         if (activeOptions.scope !== 'last_n' && scrollContainer.scrollHeight > scrollContainer.clientHeight + 20) {
-            let lastScrollHeight = scrollContainer.scrollHeight;
-            let lastMsgCount = document.querySelectorAll(MESSAGE_SELECTOR).length;
-            let attempts = 0;
-            while (attempts < 10) {
+            const MAX_BATCHES = 80;
+            const QUIET_MS_NO_LOADER = 1600;
+            const MAX_WAIT_PER_BATCH_MS = 12000;
+            const POLL_MS = 150;
+
+            let knownMsgCount = countTopMessages();
+            let knownHeight = scrollContainer.scrollHeight;
+            statusText.innerText = GPL.t('loadingOlderCount', { count: knownMsgCount });
+
+            for (let batch = 0; batch < MAX_BATCHES; batch++) {
                 if (isExportCancelled) break;
-                statusText.innerText = GPL.t('loadingOlder');
+
+                // Nudge scrollTop (1 -> 0) so Gemini's top IntersectionObserver sentinel reliably re-fires
+                if (scrollContainer.scrollTop === 0) {
+                    scrollContainer.scrollTop = 1;
+                    await new Promise(r => requestAnimationFrame(r));
+                }
                 scrollContainer.scrollTop = 0;
-                await new Promise(r => setTimeout(r, 650));
-                const curHeight = scrollContainer.scrollHeight;
-                const curMsgCount = document.querySelectorAll(MESSAGE_SELECTOR).length;
-                if (curHeight <= lastScrollHeight && curMsgCount <= lastMsgCount) break;
-                lastScrollHeight = curHeight;
-                lastMsgCount = curMsgCount;
-                attempts++;
+
+                const batchStart = Date.now();
+                let lastGrowthAt = Date.now();
+                let gotMore = false;
+
+                while (!isExportCancelled && (Date.now() - batchStart) < MAX_WAIT_PER_BATCH_MS) {
+                    await new Promise(r => setTimeout(r, POLL_MS));
+                    const curMsgCount = countTopMessages();
+                    const curHeight = scrollContainer.scrollHeight;
+
+                    if (curMsgCount > knownMsgCount || curHeight > knownHeight + 8) {
+                        knownMsgCount = curMsgCount;
+                        knownHeight = curHeight;
+                        lastGrowthAt = Date.now();
+                        gotMore = true;
+                        statusText.innerText = GPL.t('loadingOlderCount', { count: knownMsgCount });
+                        // Keep pulling the next older batch from the top right away
+                        break;
+                    }
+
+                    const loadingNow = hasTopLoader();
+                    if (!loadingNow && (Date.now() - lastGrowthAt) >= QUIET_MS_NO_LOADER) {
+                        break;
+                    }
+                    // Keep scroll anchored at top while waiting for Gemini to insert older turns
+                    if (scrollContainer.scrollTop !== 0) {
+                        scrollContainer.scrollTop = 0;
+                    }
+                }
+
+                if (!gotMore) {
+                    // Truly reached the very top: no new messages arrived and no loader remained
+                    break;
+                }
+            }
+
+            // Hydrate any Angular deferred turns (.turn-navigation-deferred-turn) left in the page
+            const deferred = Array.from(document.querySelectorAll('.turn-navigation-deferred-turn'));
+            for (let d = 0; d < deferred.length && !isExportCancelled; d++) {
+                const node = deferred[d];
+                if (!node.isConnected || !node.classList.contains('turn-navigation-deferred-turn')) continue;
+                statusText.innerText = GPL.t('loadingOlderCount', { count: countTopMessages() });
+                try { node.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (err) {}
+                const waitStart = Date.now();
+                while (!isExportCancelled && node.isConnected && node.classList.contains('turn-navigation-deferred-turn') && (Date.now() - waitStart) < 2500) {
+                    await new Promise(r => setTimeout(r, 120));
+                }
             }
         }
 
@@ -2535,7 +2841,7 @@
             if (!node || node.nodeType !== Node.ELEMENT_NODE) return false;
             const id = node.id || '';
             if (id.startsWith('gpl-') || id === 'gemini-prompt-library-modal' || id === 'open-library-btn') return true;
-            if (node.closest && node.closest('#gpl-export-wrapper, #gpl-export-popover, #gpl-export-panel, #gemini-prompt-library-modal, #gpl-toast-stack, #gpl-confirm-overlay, .gpl-custom-table-wrapper, [data-luminous-snackbar-host], .cdk-overlay-container, [data-base-ui-portal]')) {
+            if (node.closest && node.closest('#gpl-export-wrapper, #gpl-export-popover, #gpl-export-panel, #gemini-prompt-library-modal, #gpl-toast-stack, #gpl-confirm-overlay, .gpl-custom-table-wrapper, .gpl-msg-badge-rail, .gpl-msg-index-badge, [data-luminous-snackbar-host], .cdk-overlay-container, [data-base-ui-portal]')) {
                 return true;
             }
             return false;
@@ -2602,6 +2908,9 @@
             initializeRtlFeatures();
             if (shouldCheckTables) {
                 enhanceTables(forceTableUpdate, activeOnly);
+            }
+            if (typeof window.__gplRefreshExportPreview === 'function') {
+                window.__gplRefreshExportPreview();
             }
         };
 
