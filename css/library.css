@@ -1879,3 +1879,25 @@ response-element {
     overflow: visible !important;
     overflow-x: visible !important;
 }
+
+/* Fix Gemini RTL bug where Canvas inline-preview-container uses left:50% + translateX(-50%)
+   in dir="rtl", pushing the preview card off the left edge behind the sidebar. */
+.markdown[dir="rtl"] immersive-entry-chip .inline-preview-container,
+immersive-entry-chip[dir="rtl"] .inline-preview-container,
+immersive-entry-chip .inline-preview-container[dir="rtl"] {
+    left: auto !important;
+    right: 50% !important;
+    transform: translateX(50%) !important;
+}
+
+/* Fix Gemini RTL bare table wrapper padding so original raw tables align cleanly to the start edge */
+.markdown[dir="rtl"] .horizontal-scroll-wrapper:has(> table:not(.gpl-custom-table)) {
+    padding-left: 32px !important;
+    padding-right: 32px !important;
+    box-sizing: border-box !important;
+}
+.markdown[dir="rtl"] .horizontal-scroll-wrapper > table:not(.gpl-custom-table),
+.horizontal-scroll-wrapper[dir="rtl"] > table:not(.gpl-custom-table) {
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+}
