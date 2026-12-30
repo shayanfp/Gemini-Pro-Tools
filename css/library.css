@@ -1,29 +1,7 @@
-:root {
-    --gpl-font-family: var(--gpl-active-font, inherit);
-    --gpl-bg-color: #1e1f20;
-    --gpl-surface-glass: rgba(30, 31, 32, 0.96);
-    --gpl-surface-elevated: #282a2c;
-    --gpl-text-color: #e8eaed;
-    --gpl-secondary-text-color: rgba(232, 234, 237, 0.68);
-    --gpl-border-color: rgba(255, 255, 255, 0.11);
-    --gpl-primary-color: #8ab4f8;
-    --gpl-primary-hover-color: #a8c7fa;
-    --gpl-primary-soft-bg: rgba(138, 180, 248, 0.18);
-    --gpl-secondary-color: rgba(255, 255, 255, 0.06);
-    --gpl-secondary-hover-color: rgba(255, 255, 255, 0.11);
-    --gpl-item-bg-color: rgba(255, 255, 255, 0.04);
-    --gpl-shadow-color: rgba(0, 0, 0, 0.45);
-    --gpl-shadow-soft: 0 6px 24px rgba(0, 0, 0, 0.36), 0 1px 4px rgba(0, 0, 0, 0.28);
-    --gpl-glow-color: rgba(138, 180, 248, 0.25);
-    --gpl-toggle-off-bg: rgba(255, 255, 255, 0.22);
-    --gpl-toggle-knob: #f1f3f4;
-    --gpl-danger-color: #f28b82;
-    --gpl-danger-soft-bg: rgba(242, 139, 130, 0.18);
-    --gpl-on-primary: #062e6f;
-}
-
+:root,
 #gemini-prompt-library-modal.gpl-light-theme,
 body.gpl-theme-active-light {
+    --gpl-font-family: var(--gpl-active-font, inherit);
     --gpl-bg-color: #ffffff;
     --gpl-surface-glass: rgba(255, 255, 255, 0.96);
     --gpl-surface-elevated: #f5f4f4;
@@ -44,6 +22,29 @@ body.gpl-theme-active-light {
     --gpl-danger-color: #d93025;
     --gpl-danger-soft-bg: rgba(217, 48, 37, 0.1);
     --gpl-on-primary: #ffffff;
+}
+
+body.gpl-theme-active-dark {
+    --gpl-bg-color: #1e1f20;
+    --gpl-surface-glass: rgba(30, 31, 32, 0.96);
+    --gpl-surface-elevated: #282a2c;
+    --gpl-text-color: #e8eaed;
+    --gpl-secondary-text-color: rgba(232, 234, 237, 0.68);
+    --gpl-border-color: rgba(255, 255, 255, 0.11);
+    --gpl-primary-color: #8ab4f8;
+    --gpl-primary-hover-color: #a8c7fa;
+    --gpl-primary-soft-bg: rgba(138, 180, 248, 0.18);
+    --gpl-secondary-color: rgba(255, 255, 255, 0.06);
+    --gpl-secondary-hover-color: rgba(255, 255, 255, 0.11);
+    --gpl-item-bg-color: rgba(255, 255, 255, 0.04);
+    --gpl-shadow-color: rgba(0, 0, 0, 0.45);
+    --gpl-shadow-soft: 0 6px 24px rgba(0, 0, 0, 0.36), 0 1px 4px rgba(0, 0, 0, 0.28);
+    --gpl-glow-color: rgba(138, 180, 248, 0.25);
+    --gpl-toggle-off-bg: rgba(255, 255, 255, 0.22);
+    --gpl-toggle-knob: #f1f3f4;
+    --gpl-danger-color: #f28b82;
+    --gpl-danger-soft-bg: rgba(242, 139, 130, 0.18);
+    --gpl-on-primary: #062e6f;
 }
 
 /* --- Base font settings for all elements --- */
@@ -298,26 +299,256 @@ chat-window.immersives-mode .gemini-pro-tools-buttons .gpl-button {
     display: inline-block !important;
 }
 
+/* =========================================================================
+   Luminous Acoustic Pulse Alarm Popup (GPU-light, zero backdrop-filter)
+   ========================================================================= */
+@keyframes gplAlarmOverlayIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+@keyframes gplAlarmCardIn {
+    from { opacity: 0; transform: translateY(18px) scale(0.93); }
+    to { opacity: 1; transform: translateY(0) scale(1); }
+}
+@keyframes gplAlarmSonar {
+    0% { transform: scale(0.86); opacity: 0.55; }
+    100% { transform: scale(1.75); opacity: 0; }
+}
+@keyframes gplAlarmBellRing {
+    0%, 100% { transform: rotate(0deg); }
+    8% { transform: rotate(16deg); }
+    16% { transform: rotate(-14deg); }
+    24% { transform: rotate(12deg); }
+    32% { transform: rotate(-9deg); }
+    40% { transform: rotate(5deg); }
+    48% { transform: rotate(0deg); }
+}
+@keyframes gplAlarmEqBar {
+    0%, 100% { transform: scaleY(0.32); }
+    50% { transform: scaleY(1); }
+}
+@keyframes gplAlarmDotPulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.78); }
+}
+
 #gpl-alarm-popup {
-    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-    background-color: rgba(0, 0, 0, 0.65); display: flex;
-    align-items: center; justify-content: center; z-index: 10000;
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    background: radial-gradient(circle at center, rgba(11, 87, 208, 0.14) 0%, rgba(15, 23, 42, 0.52) 65%, rgba(15, 23, 42, 0.64) 100%);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 100001;
+    padding: 16px;
+    box-sizing: border-box;
+    animation: gplAlarmOverlayIn 0.22s ease-out;
+}
+.gpl-theme-active-dark #gpl-alarm-popup {
+    background: radial-gradient(circle at center, rgba(138, 180, 248, 0.16) 0%, rgba(8, 10, 14, 0.72) 60%, rgba(0, 0, 0, 0.82) 100%);
 }
 .gpl-alarm-popup-content {
-    background-color: var(--gpl-bg-color); color: var(--gpl-text-color);
-    padding: 30px 40px; border-radius: 12px; text-align: center;
-    box-shadow: 0 5px 25px rgba(0,0,0,0.5);
+    position: relative;
+    overflow: hidden;
+    background: var(--gpl-bg-color);
+    color: var(--gpl-text-color);
+    width: 100%;
+    max-width: 380px;
+    padding: 36px 30px 26px;
+    border-radius: 28px;
+    text-align: center;
     border: 1px solid var(--gpl-border-color);
-    direction: rtl; 
+    box-shadow: 0 28px 80px rgba(0, 0, 0, 0.22), 0 8px 24px rgba(11, 87, 208, 0.1);
+    direction: rtl;
+    box-sizing: border-box;
+    animation: gplAlarmCardIn 0.34s cubic-bezier(0.16, 1, 0.3, 1);
 }
-.gpl-alarm-popup-content p { margin: 0 0 20px 0; font-size: 1.2em; }
+.gpl-theme-active-dark .gpl-alarm-popup-content {
+    background: #1e2024;
+    border-color: rgba(255, 255, 255, 0.12);
+    box-shadow: 0 32px 90px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(138, 180, 248, 0.08);
+}
+.gpl-alarm-popup-content.gpl-lang-en {
+    direction: ltr;
+}
+.gpl-alarm-popup-content::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 4px;
+    background: linear-gradient(90deg, #0b57d0, #4285f4, #14b8a6, #4285f4, #0b57d0);
+}
+.gpl-theme-active-dark .gpl-alarm-popup-content::before {
+    background: linear-gradient(90deg, #669df6, #8ab4f8, #5eead4, #8ab4f8, #669df6);
+}
+.gpl-alarm-orb-wrap {
+    position: relative;
+    width: 84px;
+    height: 84px;
+    margin: 2px auto 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.gpl-alarm-ring {
+    position: absolute;
+    inset: 4px;
+    border-radius: 50%;
+    border: 2px solid rgba(11, 87, 208, 0.42);
+    pointer-events: none;
+    animation: gplAlarmSonar 1.9s cubic-bezier(0.2, 0.7, 0.3, 1) infinite;
+}
+.gpl-alarm-ring.gpl-alarm-ring-2 {
+    animation-delay: 0.95s;
+}
+.gpl-theme-active-dark .gpl-alarm-ring {
+    border-color: rgba(138, 180, 248, 0.48);
+}
+.gpl-alarm-orb {
+    position: relative;
+    width: 68px;
+    height: 68px;
+    border-radius: 50%;
+    background: linear-gradient(135deg, #0b57d0 0%, #3b82f6 60%, #0ea5e9 100%);
+    color: #ffffff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 12px 28px rgba(11, 87, 208, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+    z-index: 1;
+}
+.gpl-theme-active-dark .gpl-alarm-orb {
+    background: linear-gradient(135deg, #4f86f7 0%, #8ab4f8 65%, #67e8f9 100%);
+    color: #062e6f;
+    box-shadow: 0 14px 34px rgba(79, 134, 247, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+}
+.gpl-alarm-bell-svg {
+    width: 30px;
+    height: 30px;
+    transform-origin: 50% 16%;
+    animation: gplAlarmBellRing 1.35s ease-in-out infinite;
+}
+.gpl-alarm-eq {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    height: 18px;
+    margin: 0 auto 14px;
+}
+.gpl-alarm-eq span {
+    width: 3.5px;
+    height: 16px;
+    border-radius: 9999px;
+    background: linear-gradient(180deg, #0b57d0, #0ea5e9);
+    transform-origin: center center;
+    animation: gplAlarmEqBar 0.9s ease-in-out infinite;
+}
+.gpl-theme-active-dark .gpl-alarm-eq span {
+    background: linear-gradient(180deg, #8ab4f8, #5eead4);
+}
+.gpl-alarm-eq span:nth-child(2) { animation-delay: 0.14s; height: 18px; }
+.gpl-alarm-eq span:nth-child(3) { animation-delay: 0.28s; height: 12px; }
+.gpl-alarm-eq span:nth-child(4) { animation-delay: 0.08s; height: 18px; }
+.gpl-alarm-eq span:nth-child(5) { animation-delay: 0.22s; height: 14px; }
+.gpl-alarm-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 11px;
+    border-radius: 9999px;
+    background: var(--gpl-primary-soft-bg);
+    color: var(--gpl-primary-color);
+    font-size: 11.5px;
+    font-weight: 600;
+    margin-bottom: 12px;
+}
+.gpl-alarm-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: currentColor;
+    animation: gplAlarmDotPulse 1s ease-in-out infinite;
+}
+.gpl-alarm-title {
+    margin: 0 0 8px 0 !important;
+    font-size: 19px !important;
+    font-weight: 700 !important;
+    line-height: 1.4 !important;
+    color: var(--gpl-text-color) !important;
+}
+.gpl-alarm-subtitle {
+    margin: 0 0 22px 0 !important;
+    font-size: 13.5px !important;
+    color: var(--gpl-secondary-text-color) !important;
+    line-height: 1.5 !important;
+}
 #gpl-stop-alarm-btn {
-    padding: 12px 25px; border: none; border-radius: 8px;
-    cursor: pointer; font-size: 1em; font-weight: 500;
-    background-color: var(--gpl-primary-color); color: var(--gpl-bg-color);
-    transition: background-color 0.2s ease;
+    width: 100%;
+    height: 46px;
+    padding: 0 22px;
+    border: none;
+    border-radius: 9999px;
+    cursor: pointer;
+    font-size: 14.5px !important;
+    font-weight: 600 !important;
+    background: linear-gradient(135deg, #0b57d0 0%, #1d6ef2 100%);
+    color: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    box-shadow: 0 8px 20px rgba(11, 87, 208, 0.28);
+    transition: transform 0.16s ease, box-shadow 0.18s ease, filter 0.18s ease;
+    box-sizing: border-box;
 }
-#gpl-stop-alarm-btn:hover { background-color: var(--gpl-primary-hover-color); }
+.gpl-theme-active-dark #gpl-stop-alarm-btn {
+    background: linear-gradient(135deg, #8ab4f8 0%, #a8c7fa 100%);
+    color: #062e6f;
+    box-shadow: 0 8px 22px rgba(138, 180, 248, 0.26);
+}
+#gpl-stop-alarm-btn:hover {
+    transform: translateY(-1px);
+    box-shadow: 0 12px 26px rgba(11, 87, 208, 0.36);
+    filter: brightness(1.04);
+}
+#gpl-stop-alarm-btn:active {
+    transform: translateY(0) scale(0.985);
+}
+.gpl-alarm-hint {
+    margin: 14px 0 0 0 !important;
+    font-size: 11.5px !important;
+    line-height: 1.6 !important;
+    color: var(--gpl-secondary-text-color) !important;
+    opacity: 0.85;
+}
+.gpl-alarm-hint kbd {
+    display: inline-block;
+    padding: 1px 6px;
+    margin: 0 2px;
+    font-size: 10.5px !important;
+    font-family: inherit !important;
+    font-weight: 600 !important;
+    color: var(--gpl-text-color) !important;
+    background: var(--gpl-secondary-color);
+    border: 1px solid var(--gpl-border-color);
+    border-radius: 6px;
+    vertical-align: middle;
+}
+@media (prefers-reduced-motion: reduce) {
+    #gpl-alarm-popup,
+    .gpl-alarm-popup-content,
+    .gpl-alarm-ring,
+    .gpl-alarm-bell-svg,
+    .gpl-alarm-eq span,
+    .gpl-alarm-status-dot {
+        animation: none !important;
+    }
+}
 
 /* Styles for Toolbar and Input Action Buttons */
 .gpl-toolbar-icon-button, .gpl-input-action-button {

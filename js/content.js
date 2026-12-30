@@ -161,6 +161,7 @@
     let isNotificationActive = false;
     let isAlarmActive = false;
     let alarmAudioContext = null;
+    let alarmInterval = null;
     let alarmOscillator = null;
     let alarmGainNode = null;
     let alarmTimeout = null;
@@ -1078,6 +1079,8 @@
     }
 
     async function exportEntireChat(forceHumanMode, optionsOverride = null) {
+        if (document.getElementById('gpl-export-panel')) return;
+        applyTheme();
         const activeOptions = optionsOverride || exportOptions || { scope: 'all', lastN: 5, safeMode: !!forceHumanMode };
         if (!document.getElementById('gpl-export-styles')) {
             const style = document.createElement('style');
@@ -1090,13 +1093,13 @@
                 }
                 .gpl-floating-export-panel {
                     position: fixed; bottom: 72px; right: 20px;
-                    background: var(--gpl-surface-glass, #1e1f20);
-                    color: var(--gpl-text-color, #e3e3e3);
+                    background: var(--gpl-surface-glass, rgba(255,255,255,0.96));
+                    color: var(--gpl-text-color, #1f1f1f);
                     padding: 16px 20px; border-radius: 20px;
-                    box-shadow: 0 12px 32px var(--gpl-shadow-color, rgba(0,0,0,0.22)), 0 2px 6px rgba(0,0,0,0.06);
+                    box-shadow: 0 12px 32px var(--gpl-shadow-color, rgba(0,0,0,0.14)), 0 2px 6px rgba(0,0,0,0.06);
                     z-index: 10000; display: flex; flex-direction: column; gap: 10px;
                     direction: rtl;
-                    border: 1px solid var(--gpl-border-color, rgba(255,255,255,0.1));
+                    border: 1px solid var(--gpl-border-color, rgba(0,0,0,0.09));
                     transition: opacity 0.25s ease, transform 0.25s ease;
                     width: 340px; max-width: calc(100vw - 40px);
                     box-sizing: border-box;
@@ -1154,10 +1157,15 @@
                     background: var(--gpl-danger-color, #d93025) !important;
                     color: #ffffff !important;
                 }
+                #gpl-cancel-export-btn:disabled {
+                    opacity: 0.55 !important;
+                    cursor: default !important;
+                    pointer-events: none !important;
+                }
                 
                 .gpl-name-modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.45); z-index: 100000; display: flex; align-items: center; justify-content: center; direction: rtl; opacity: 0; transition: opacity 0.2s ease; }
                 .gpl-name-modal-overlay.gpl-lang-en { direction: ltr; }
-                .gpl-name-modal-card { background: var(--gpl-bg-color, #1e1f20); color: var(--gpl-text-color, #e3e3e3); border: 1px solid var(--gpl-border-color, rgba(255,255,255,0.1)); border-radius: 24px; padding: 28px 32px; width: 92%; max-width: 480px; box-shadow: 0 24px 64px var(--gpl-shadow-color, rgba(0,0,0,0.35)); transform: translateY(16px) scale(0.98); transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
+                .gpl-name-modal-card { background: var(--gpl-bg-color, #ffffff); color: var(--gpl-text-color, #1f1f1f); border: 1px solid var(--gpl-border-color, rgba(0,0,0,0.09)); border-radius: 24px; padding: 28px 32px; width: 92%; max-width: 480px; box-shadow: 0 24px 64px var(--gpl-shadow-color, rgba(0,0,0,0.18)); transform: translateY(16px) scale(0.98); transition: transform 0.25s cubic-bezier(0.2, 0, 0, 1); }
                 .gpl-name-modal-overlay.gpl-show { opacity: 1; }
                 .gpl-name-modal-overlay.gpl-show .gpl-name-modal-card { transform: translateY(0) scale(1); }
                 .gpl-name-modal-title { font-size: 19px; font-weight: 700; margin: 0 0 8px 0; }
@@ -1257,11 +1265,36 @@
         };
 
         let isExportCancelled = false;
-        document.getElementById('gpl-cancel-export-btn').onclick = () => {
-            isExportCancelled = true;
-            statusText.innerText = GPL.t('stoppingAndSaving');
-            spinnerIcon.style.display = 'none';
-        };
+        const cancelWaiters = new Set();
+        const cancellableSleep = (ms) => new Promise((resolve) => {
+            if (isExportCancelled) { resolve(); return; }
+            const timer = setTimeout(() => {
+                cancelWaiters.delete(wake);
+                resolve();
+            }, ms);
+            const wake = () => {
+                clearTimeout(timer);
+                cancelWaiters.delete(wake);
+                resolve();
+            };
+            cancelWaiters.add(wake);
+        });
+
+        const cancelBtn = panel.querySelector('#gpl-cancel-export-btn');
+        if (cancelBtn) {
+            const triggerCancel = (ev) => {
+                ev.preventDefault();
+                ev.stopPropagation();
+                if (isExportCancelled) return;
+                isExportCancelled = true;
+                cancelBtn.disabled = true;
+                statusText.innerText = GPL.t('stoppingAndSaving');
+                spinnerIcon.style.display = 'none';
+                cancelWaiters.forEach(fn => { try { fn(); } catch (err) {} });
+                cancelWaiters.clear();
+            };
+            cancelBtn.addEventListener('click', triggerCancel);
+        }
 
         let rawTitle = document.title || "";
         rawTitle = rawTitle.replace(" - Google Gemini", "").replace("Google Gemini", "").trim();
@@ -1308,8 +1341,8 @@
         };
 
         // Load ALL older message batches iteratively until we truly reach the very top (no more growth and no top loader).
-        // Skip scrolling completely in 'last_n' mode so we stay strictly on already-loaded messages.
-        if (activeOptions.scope !== 'last_n' && scrollContainer.scrollHeight > scrollContainer.clientHeight + 20) {
+        // Skip scrolling completely in 'last_n' mode or if already cancelled.
+        if (!isExportCancelled && activeOptions.scope !== 'last_n' && scrollContainer.scrollHeight > scrollContainer.clientHeight + 20) {
             const MAX_BATCHES = 80;
             const QUIET_MS_NO_LOADER = 1600;
             const MAX_WAIT_PER_BATCH_MS = 12000;
@@ -1326,6 +1359,7 @@
                 if (scrollContainer.scrollTop === 0) {
                     scrollContainer.scrollTop = 1;
                     await new Promise(r => requestAnimationFrame(r));
+                    if (isExportCancelled) break;
                 }
                 scrollContainer.scrollTop = 0;
 
@@ -1334,7 +1368,8 @@
                 let gotMore = false;
 
                 while (!isExportCancelled && (Date.now() - batchStart) < MAX_WAIT_PER_BATCH_MS) {
-                    await new Promise(r => setTimeout(r, POLL_MS));
+                    await cancellableSleep(POLL_MS);
+                    if (isExportCancelled) break;
                     const curMsgCount = countTopMessages();
                     const curHeight = scrollContainer.scrollHeight;
 
@@ -1358,22 +1393,24 @@
                     }
                 }
 
-                if (!gotMore) {
-                    // Truly reached the very top: no new messages arrived and no loader remained
+                if (!gotMore || isExportCancelled) {
+                    // Truly reached the very top or cancelled
                     break;
                 }
             }
 
             // Hydrate any Angular deferred turns (.turn-navigation-deferred-turn) left in the page
-            const deferred = Array.from(document.querySelectorAll('.turn-navigation-deferred-turn'));
-            for (let d = 0; d < deferred.length && !isExportCancelled; d++) {
-                const node = deferred[d];
-                if (!node.isConnected || !node.classList.contains('turn-navigation-deferred-turn')) continue;
-                statusText.innerText = GPL.t('loadingOlderCount', { count: countTopMessages() });
-                try { node.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (err) {}
-                const waitStart = Date.now();
-                while (!isExportCancelled && node.isConnected && node.classList.contains('turn-navigation-deferred-turn') && (Date.now() - waitStart) < 2500) {
-                    await new Promise(r => setTimeout(r, 120));
+            if (!isExportCancelled) {
+                const deferred = Array.from(document.querySelectorAll('.turn-navigation-deferred-turn'));
+                for (let d = 0; d < deferred.length && !isExportCancelled; d++) {
+                    const node = deferred[d];
+                    if (!node.isConnected || !node.classList.contains('turn-navigation-deferred-turn')) continue;
+                    statusText.innerText = GPL.t('loadingOlderCount', { count: countTopMessages() });
+                    try { node.scrollIntoView({ block: 'center', behavior: 'instant' }); } catch (err) {}
+                    const waitStart = Date.now();
+                    while (!isExportCancelled && node.isConnected && node.classList.contains('turn-navigation-deferred-turn') && (Date.now() - waitStart) < 2500) {
+                        await cancellableSleep(120);
+                    }
                 }
             }
         }
@@ -1643,7 +1680,21 @@
         }
 
         clearInterval(elapsedTimer);
-        setProgress(elements.length, elements.length);
+        if (!isExportCancelled) {
+            setProgress(elements.length, elements.length);
+        }
+
+        // Handle 0-message outcome cleanly (no misleading "Export Success" modal)
+        const hasAnyExtractedMessage = firstUserQueryText !== null || restOfChatMarkdown.trim().length > 0;
+        if (!hasAnyExtractedMessage) {
+            panel.remove();
+            scrollContainer.scrollTop = originalScrollTop;
+            if (GPL.toast) {
+                GPL.toast(GPL.t(isExportCancelled ? 'exportStoppedEmptyToast' : 'exportNoMessagesToast'), 'warning');
+            }
+            return;
+        }
+
         const dateFormatted = new Date().toLocaleString(GPL.currentLang === 'en' ? 'en-US' : 'fa-IR');
 
         const generateFullMarkdown = (title, includeHeader) => {
@@ -1694,8 +1745,8 @@
                 overlay.className = 'gpl-name-modal-overlay' + (GPL.currentLang === 'en' ? ' gpl-lang-en' : '');
                 overlay.innerHTML = `
                     <div class="gpl-name-modal-card">
-                        <h2 class="gpl-name-modal-title">${GPL.t('exportSuccessTitle')}</h2>
-                        <p class="gpl-name-modal-desc">${GPL.t('exportSuccessDesc')}</p>
+                        <h2 class="gpl-name-modal-title">${GPL.t(isExportCancelled ? 'exportStoppedPartialTitle' : 'exportSuccessTitle')}</h2>
+                        <p class="gpl-name-modal-desc">${GPL.t(isExportCancelled ? 'exportStoppedPartialDesc' : 'exportSuccessDesc')}</p>
                         <input type="text" class="gpl-name-modal-input" id="gpl-final-filename-input">
                         
                         <button type="button" class="gpl-name-modal-copy-btn" id="gpl-final-copy-btn">
@@ -1902,94 +1953,199 @@
         }
     }
 
+    function createGplAudioBus(ctx, masterVolume = 0.7, withEcho = true) {
+        const master = ctx.createGain();
+        master.gain.value = masterVolume;
+
+        const filter = ctx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.value = 3200;
+        filter.Q.value = 0.7;
+        filter.connect(master);
+
+        if (withEcho) {
+            const delay = ctx.createDelay(1.0);
+            delay.delayTime.value = 0.22;
+            const fb = ctx.createGain();
+            fb.gain.value = 0.24;
+            const wet = ctx.createGain();
+            wet.gain.value = 0.26;
+            filter.connect(delay);
+            delay.connect(fb);
+            fb.connect(delay);
+            delay.connect(wet);
+            wet.connect(master);
+        }
+
+        master.connect(ctx.destination);
+        return { input: filter, master };
+    }
+
+    function playGplTone(ctx, dest, freq, start, dur, type = 'sine', peak = 0.22, attack = 0.01) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(peak, start + attack);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+        osc.connect(gain);
+        gain.connect(dest);
+        osc.start(start);
+        osc.stop(start + dur + 0.03);
+    }
+
+    // Warm Beacon (Option A): D-major ascending chime with soft sub-octave bed and gentle echo tail
+    function playWarmBeaconPhrase(ctx, volumeScale = 1.0) {
+        const now = ctx.currentTime;
+        const { input } = createGplAudioBus(ctx, Math.min(1, Math.max(0.1, 0.75 * volumeScale)), true);
+        const notes = [587.33, 739.99, 880.0, 1174.66];
+        playGplTone(ctx, input, 293.66, now, 1.1, 'sine', 0.09, 0.04);
+        notes.forEach((f, i) => {
+            const t = now + i * 0.14;
+            playGplTone(ctx, input, f, t, 0.55, 'sine', 0.22, 0.01);
+            playGplTone(ctx, input, f * 2, t, 0.28, 'triangle', 0.05, 0.008);
+        });
+    }
+
+    // Crystal Glass (Option 1): crisp E5 -> G5 -> C6 chime with subtle harmonic shimmer and echo tail
+    function playCrystalGlassChime(ctx, volumeScale = 1.0) {
+        const now = ctx.currentTime;
+        const { input } = createGplAudioBus(ctx, Math.min(1, Math.max(0.1, 0.72 * volumeScale)), true);
+        const notes = [659.25, 783.99, 1046.5];
+        notes.forEach((f, i) => {
+            const t = now + i * 0.09;
+            playGplTone(ctx, input, f, t, 0.55, 'sine', 0.24, 0.008);
+            playGplTone(ctx, input, f * 2, t, 0.35, 'triangle', 0.06, 0.008);
+        });
+    }
+
     function playNotificationSound() {
         try {
-            const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-            const oscillator = audioContext.createOscillator();
-            const gainNode = audioContext.createGain();
-            oscillator.connect(gainNode);
-            gainNode.connect(audioContext.destination);
-            const now = audioContext.currentTime;
-            const noteDuration = 0.15;
-            const pauseDuration = 0.1;
-            oscillator.type = 'sine';
-            gainNode.gain.setValueAtTime(0, now);
-            gainNode.gain.linearRampToValueAtTime(0.4, now + 0.01);
-            oscillator.frequency.setValueAtTime(523.25, now);
-            gainNode.gain.exponentialRampToValueAtTime(0.00001, now + noteDuration);
-            gainNode.gain.linearRampToValueAtTime(0.4, now + noteDuration + pauseDuration);
-            oscillator.frequency.setValueAtTime(783.99, now + noteDuration + pauseDuration);
-            gainNode.gain.exponentialRampToValueAtTime(0.00001, now + (noteDuration * 2) + pauseDuration + 0.1);
-            oscillator.start(now);
-            oscillator.stop(now + (noteDuration * 2) + pauseDuration + 0.2);
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            playCrystalGlassChime(ctx, 1.0);
+            setTimeout(() => {
+                try { ctx.close(); } catch (e) {}
+            }, 1600);
         } catch (e) {}
     }
 
     function playAlarmSound() {
         try {
-            if (alarmAudioContext) stopAlarmSound();
-            alarmAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-            alarmOscillator = alarmAudioContext.createOscillator();
-            alarmGainNode = alarmAudioContext.createGain();
-            alarmOscillator.connect(alarmGainNode);
-            alarmGainNode.connect(alarmAudioContext.destination);
-            alarmOscillator.type = 'triangle';
-            alarmGainNode.gain.setValueAtTime(0, alarmAudioContext.currentTime);
+            if (alarmAudioContext || alarmInterval) stopAlarmSound();
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            alarmAudioContext = ctx;
+            const startedAt = Date.now();
 
-            const notes = [440.00, 554.37, 659.25, 880.00];
-            const noteDuration = 0.2;
-            const pauseDuration = 0.15;
-            const sequenceDuration = (noteDuration + pauseDuration) * notes.length;
-            const now = alarmAudioContext.currentTime;
-            
-            alarmOscillator.start(now);
-
-            const scheduleSequence = (startTime) => {
-                let time = startTime;
-                for (const note of notes) {
-                    alarmOscillator.frequency.setValueAtTime(note, time);
-                    alarmGainNode.gain.cancelScheduledValues(time);
-                    alarmGainNode.gain.setValueAtTime(0, time);
-                    alarmGainNode.gain.linearRampToValueAtTime(0.25, time + 0.01); 
-                    alarmGainNode.gain.exponentialRampToValueAtTime(0.0001, time + noteDuration);
-                    time += noteDuration + pauseDuration;
-                }
+            const playNext = () => {
+                if (!alarmAudioContext || alarmAudioContext !== ctx) return;
+                const elapsedSec = (Date.now() - startedAt) / 1000;
+                // Gentle escalation: calm at first, clearer after ~15s if still undismissed
+                const scale = Math.min(1.0, 0.72 + (elapsedSec / 15) * 0.28);
+                playWarmBeaconPhrase(ctx, scale);
             };
 
-            const maxLoops = Math.floor(180 / sequenceDuration);
-            for (let i = 0; i < maxLoops; i++) {
-                scheduleSequence(now + i * sequenceDuration);
-            }
+            playNext();
+            alarmInterval = setInterval(playNext, 1900);
             alarmTimeout = setTimeout(stopAlarmSound, 180000);
         } catch (e) {}
     }
 
+    let alarmKeydownHandler = null;
+
     function stopAlarmSound() {
-        if (alarmTimeout) clearTimeout(alarmTimeout);
-        alarmTimeout = null;
+        if (alarmInterval) {
+            clearInterval(alarmInterval);
+            alarmInterval = null;
+        }
+        if (alarmTimeout) {
+            clearTimeout(alarmTimeout);
+            alarmTimeout = null;
+        }
         if (alarmAudioContext) {
-            alarmAudioContext.close().then(() => {
-                alarmAudioContext = null;
-                alarmOscillator = null;
-                alarmGainNode = null;
-            });
+            const ctxToClose = alarmAudioContext;
+            alarmAudioContext = null;
+            alarmOscillator = null;
+            alarmGainNode = null;
+            try { ctxToClose.close().catch(() => {}); } catch (e) {}
+        }
+        if (alarmKeydownHandler) {
+            document.removeEventListener('keydown', alarmKeydownHandler, true);
+            alarmKeydownHandler = null;
         }
         const popup = document.getElementById('gpl-alarm-popup');
         if (popup) popup.remove();
     }
 
     function showAlarmPopup() {
+        applyTheme();
         const existingPopup = document.getElementById('gpl-alarm-popup');
         if (existingPopup) existingPopup.remove();
+        if (alarmKeydownHandler) {
+            document.removeEventListener('keydown', alarmKeydownHandler, true);
+            alarmKeydownHandler = null;
+        }
+
+        const timeStr = new Date().toLocaleTimeString(
+            GPL.currentLang === 'en' ? 'en-US' : 'fa-IR',
+            { hour: '2-digit', minute: '2-digit' }
+        );
+        const hintHtml = GPL.t('alarmDismissHint', {
+            esc: '<kbd>Esc</kbd>',
+            enter: '<kbd>Enter</kbd>'
+        });
+
         const popup = document.createElement('div');
         popup.id = 'gpl-alarm-popup';
+        popup.setAttribute('role', 'alertdialog');
+        popup.setAttribute('aria-modal', 'true');
         popup.innerHTML = `
-            <div class="gpl-alarm-popup-content">
-                <p>${GPL.t('aiProcessingFinished')}</p>
-                <button id="gpl-stop-alarm-btn">${GPL.t('gotIt')}</button>
+            <div class="gpl-alarm-popup-content${GPL.currentLang === 'en' ? ' gpl-lang-en' : ''}">
+                <div class="gpl-alarm-orb-wrap" aria-hidden="true">
+                    <span class="gpl-alarm-ring"></span>
+                    <span class="gpl-alarm-ring gpl-alarm-ring-2"></span>
+                    <div class="gpl-alarm-orb">
+                        <svg class="gpl-alarm-bell-svg" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                            <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+                            <path d="M4 2C2.8 3.7 2 5.7 2 8"></path>
+                            <path d="M22 8c0-2.3-.8-4.3-2-6"></path>
+                        </svg>
+                    </div>
+                </div>
+                <div class="gpl-alarm-eq" aria-hidden="true">
+                    <span></span><span></span><span></span><span></span><span></span>
+                </div>
+                <div>
+                    <span class="gpl-alarm-status-pill">
+                        <span class="gpl-alarm-status-dot"></span>
+                        <span>${GPL.t('alarmActiveBadge')}</span>
+                    </span>
+                </div>
+                <h2 class="gpl-alarm-title">${GPL.t('aiProcessingFinished')}</h2>
+                <p class="gpl-alarm-subtitle">${GPL.t('alarmFinishedAt', { time: timeStr })}</p>
+                <button type="button" id="gpl-stop-alarm-btn">
+                    ${GPL.icons.check}
+                    <span>${GPL.t('gotIt')}</span>
+                </button>
+                <p class="gpl-alarm-hint">${hintHtml}</p>
             </div>`;
         document.body.appendChild(popup);
-        document.getElementById('gpl-stop-alarm-btn').onclick = stopAlarmSound;
+
+        const stopBtn = document.getElementById('gpl-stop-alarm-btn');
+        if (stopBtn) {
+            stopBtn.onclick = stopAlarmSound;
+            try { stopBtn.focus(); } catch (err) {}
+        }
+
+        alarmKeydownHandler = (e) => {
+            if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                e.stopPropagation();
+                stopAlarmSound();
+            }
+        };
+        document.addEventListener('keydown', alarmKeydownHandler, true);
     }
 
     function getNewUiInputSlots() {
@@ -2013,8 +2169,33 @@
             document.querySelector('form [role="textbox"][contenteditable="true"]');
     }
 
+    // Strictly match Gemini's real generating/stop button (never sidebar chat titles containing "Stop"/"توقف")
+    function findGeminiStopButton() {
+        const candidates = document.querySelectorAll(
+            'button[aria-label*="Stop" i], button[aria-label*="توقف"], button[data-testid*="stop" i]'
+        );
+        for (let i = 0; i < candidates.length; i++) {
+            const btn = candidates[i];
+            if (btn.closest('nav, aside, bard-sidenav, [data-testid*="sidebar" i], #gpl-export-panel, #gpl-export-popover, #gemini-prompt-library-modal, #gpl-alarm-popup')) {
+                continue;
+            }
+            const label = (btn.getAttribute('aria-label') || '').trim();
+            const testId = (btn.getAttribute('data-testid') || '').toLowerCase();
+            if (label.length > 48) continue;
+            if (!/^(stop|توقف)/i.test(label) && !testId.includes('stop')) {
+                continue;
+            }
+            const r = btn.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) continue;
+            const cs = getComputedStyle(btn);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+            return btn;
+        }
+        return null;
+    }
+
     function handleNotifyFeature() {
-        const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
+        const stopButton = findGeminiStopButton();
         const oldButtonsWrapper = document.querySelector('input-area-v2 .input-buttons-wrapper-bottom');
         const newSlots = !oldButtonsWrapper ? getNewUiInputSlots() : null;
         const buttonsWrapper = oldButtonsWrapper || newSlots?.trailingFlex;
@@ -2038,52 +2219,60 @@
             }
 
             chrome.storage.local.get({ gpl_notification_setting: 'none' }, (data) => {
+                // Mutually exclusive: only 'notify', only 'alarm', or neither ('none')
                 if (data.gpl_notification_setting === 'notify') {
                     isNotificationActive = true;
                     isAlarmActive = false;
                 } else if (data.gpl_notification_setting === 'alarm') {
-                    isNotificationActive = true;
+                    isNotificationActive = false;
                     isAlarmActive = true;
                 } else {
                     isNotificationActive = false;
                     isAlarmActive = false;
                 }
+
+                const syncAlertButtons = () => {
+                    const nb = document.getElementById('gpl-notify-btn');
+                    const ab = document.getElementById('gpl-alarm-btn');
+                    if (nb) {
+                        nb.classList.toggle('active', isNotificationActive);
+                        const iconSpan = nb.querySelector('span:first-child');
+                        if (iconSpan) iconSpan.innerHTML = isNotificationActive ? GPL.icons.bell : GPL.icons.bellOff;
+                    }
+                    if (ab) {
+                        ab.classList.toggle('active', isAlarmActive);
+                    }
+                };
                 
                 const notifyBtn = createButton(GPL.t('notifyMeBtn'), isNotificationActive ? GPL.icons.bell : GPL.icons.bellOff, (e) => {
                     e.stopPropagation();
-                    isNotificationActive = !isNotificationActive;
-                    if (!isNotificationActive && isAlarmActive) {
+                    if (isNotificationActive) {
+                        isNotificationActive = false;
+                    } else {
+                        isNotificationActive = true;
                         isAlarmActive = false;
-                        document.getElementById('gpl-alarm-btn')?.classList.remove('active');
                     }
-                    e.currentTarget.classList.toggle('active', isNotificationActive);
-                    const iconSpan = e.currentTarget.querySelector('span:first-child');
-                    if (iconSpan) iconSpan.innerHTML = isNotificationActive ? GPL.icons.bell : GPL.icons.bellOff;
+                    syncAlertButtons();
                 }, 'gpl-notify-btn');
                 notifyBtn.id = 'gpl-notify-btn';
-                notifyBtn.classList.toggle('active', isNotificationActive);
                 notifyBtn.title = GPL.t('notifyMeTooltip');
 
                 const alarmBtn = createButton(GPL.t('alarmBtn'), GPL.icons.alarm, (e) => {
                     e.stopPropagation();
-                    isAlarmActive = !isAlarmActive;
-                    if (isAlarmActive && !isNotificationActive) {
-                        isNotificationActive = true;
-                        const notifyBtnElem = document.getElementById('gpl-notify-btn');
-                        if(notifyBtnElem) {
-                            notifyBtnElem.classList.add('active');
-                            const notifyIcon = notifyBtnElem.querySelector('span:first-child');
-                            if(notifyIcon) notifyIcon.innerHTML = GPL.icons.bell;
-                        }
+                    if (isAlarmActive) {
+                        isAlarmActive = false;
+                    } else {
+                        isAlarmActive = true;
+                        isNotificationActive = false;
                     }
-                    e.currentTarget.classList.toggle('active', isAlarmActive);
+                    syncAlertButtons();
                 }, 'gpl-alarm-btn');
                 alarmBtn.id = 'gpl-alarm-btn';
-                alarmBtn.classList.toggle('active', isAlarmActive);
                 alarmBtn.title = GPL.t('alarmTooltip');
 
                 notifyContainer.appendChild(notifyBtn);
                 notifyContainer.appendChild(alarmBtn);
+                syncAlertButtons();
             });
             
         } else {
@@ -3278,7 +3467,7 @@
         cleanupOrphanedWrappers();
         initTableWidthObserver();
 
-        const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
+        const stopButton = findGeminiStopButton();
         const isGenerating = !!stopButton;
         const now = Date.now();
 
@@ -3438,7 +3627,7 @@
                 shouldCheckTables = true;
             }
 
-            const stopButton = document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
+            const stopButton = findGeminiStopButton();
             const isGenerating = !!stopButton;
 
             if (wasGenerating && !isGenerating) {
@@ -3458,7 +3647,7 @@
                 const latestHasTable = !!(latest && latest.querySelector('table, table-block'));
                 if (latestHasTable && !generationTableInterval) {
                     generationTableInterval = setInterval(() => {
-                        const stillGen = !!document.querySelector('button[aria-label*="Stop"], button[aria-label*="توقف"], button[aria-label*="stop"]');
+                        const stillGen = !!findGeminiStopButton();
                         if (stillGen) {
                             enhanceTables(false, true);
                         } else {
@@ -3545,6 +3734,10 @@
             themeObserverTimer = setTimeout(() => applyTheme(), 150);
         });
         themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+
+        // Apply detected Gemini theme immediately so there is zero flash on initial load
+        applyTheme();
+        addExportChatButton();
 
         setTimeout(() => {
             addActionButtonsToMessages();
